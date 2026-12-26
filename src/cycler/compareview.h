@@ -18,8 +18,12 @@ public:
     bool writeTo(const QString &path) const;   // .csv: the table; .png: the view
     QString text() const { return echem::comparisonText(result_, cells_); }
 
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+
 private:
     void compare();
+    void fitTables();
     QVector<echem::CompareCell> cells_;
     QMap<QString, QString> typed_;
     QString reference_;

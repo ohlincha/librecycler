@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -35,14 +36,16 @@ CompareView::CompareView(QWidget *parent) : QWidget(parent) {
     list_->setHorizontalHeaderLabels({QStringLiteral("Cell"), QStringLiteral("Group")});
     table_ = new QTableWidget(this);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    for (QTableWidget *t : {list_, table_}) t->verticalHeader()->hide(), t->setAlternatingRowColors(true);
+    for (QTableWidget *t : {list_, table_}) t->verticalHeader()->hide(), t->verticalHeader()->setDefaultSectionSize(t->fontMetrics().height() + 8), t->setAlternatingRowColors(true);
     list_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     list_->setToolTip(QStringLiteral("Type another group name to regroup a cell."));
     list_->setTextElideMode(Qt::ElideLeft);   // twins differ at the end of their names
     list_->setWordWrap(false), table_->setWordWrap(false);
-    top->addWidget(list_, 1);
-    all->addLayout(top, 3);
-    all->addWidget(table_, 3);
+    auto *right = new QVBoxLayout;
+    right->addWidget(list_, 1000), right->addStretch(1);
+    top->addLayout(right, 1);
+    all->addLayout(top, 1);
+    all->addWidget(table_, 1000);   // as high as fitTables() allows; the plot has the rest
     notes_ = new QLabel(this);
     notes_->setWordWrap(true);
     all->addWidget(notes_);
@@ -61,6 +64,24 @@ CompareView::CompareView(QWidget *parent) : QWidget(parent) {
 }
 
 void CompareView::setCells(const QVector<CompareCell> &cells) { cells_ = cells; compare(); }
+
+void CompareView::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); fitTables(); }
+
+// Both tables end with a whole row: the lower one shows all its rows where 180 pixels stay for the plot.
+void CompareView::fitTables() {
+    const auto whole = [](QTableWidget *t, int room) {
+        const int row = t->verticalHeader()->defaultSectionSize();
+        int rest = 2 * t->frameWidth() + t->horizontalHeader()->sizeHint().height();
+        if (t->horizontalHeader()->length() > t->viewport()->width()) rest += t->horizontalScrollBar()->sizeHint().height();
+        t->setMaximumHeight(rest + row * std::max(1, std::min(t->rowCount(), (room - rest) / row)));
+    };
+    layout()->activate();
+    const int room = table_->geometry().bottom() + 1 - plot_->geometry().top() - layout()->spacing();
+    whole(table_, room - 180);
+    layout()->activate();
+    whole(list_, plot_->height());
+    layout()->activate();
+}
 
 bool CompareView::setGroup(const QString &part, const QString &group) {
     bool any = false;
@@ -164,4 +185,5 @@ void CompareView::compare() {
     QStringList notes{QStringLiteral("Mean (lowest–highest). Difference beyond the scatter: more than the twins and the weighing explain (95 %, t-test); within: not shown to differ.")};
     for (const Finding &f : result_.findings) notes << f.text + QLatin1Char(' ') + f.advice;
     notes_->setText(notes.join(QLatin1Char('\n')));
+    fitTables();
 }

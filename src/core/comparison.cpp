@@ -18,7 +18,7 @@ QString digits(double x, const QString &unit) {
 }  // namespace
 
 QStringList twinGroups(const QStringList &names) {
-    static const QRegularExpression drop(QStringLiteral("\\b(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|(?:[0-2]?\\d|3[01])[-./ ](?:[0-2]?\\d|3[01])[-./ ](?:20\\d{2}|[1-3]\\d)|[1-3]\\d[-./ ][01]?\\d[-./ ](?:[0-2]?\\d|3[01]))\\b|\\b\\d{1,2}[- ]?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[- ]?\\d{2,4}\\b|\\b\\d+(?:[.,]\\d+)?\\s*mg\\b"),
+    static const QRegularExpression drop(QStringLiteral("\\b(?:\\d{4}([-./])\\d{1,2}\\1\\d{1,2}|(?:[0-2]?\\d|3[01])([-./ ])(?:[0-2]?\\d|3[01])\\2(?:20\\d{2}|[1-3]\\d)|[1-3]\\d([-./ ])[01]?\\d\\3(?:[0-2]?\\d|3[01]))\\b|\\b\\d{1,2}[- ]?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[- ]?\\d{2,4}\\b|\\b\\d+(?:[.,]\\d+)?\\s*mg\\b"),
                                          QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression tail(QStringLiteral("^(.*\\S)\\s*(?:\\(\\s*#?(\\d{1,2})\\)|[-_#/ ]\\s*#?(\\d{1,2}))$"));
     // a cell's number, not a condition of the test: "25C", "25 °C", "50 cycles", "1 M"
