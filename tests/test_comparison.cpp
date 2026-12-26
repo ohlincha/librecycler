@@ -1,0 +1,202 @@
+// The first cycle read by the kind of cell, conflicts between a file's name and its test, and cells compared with each
+// other, on synthetic cells. SYNTH_DIR=folder keeps the files (for pictures).
+#include "core/comparison.h"
+#include "core/cycfile.h"
+#include "core/neware.h"
+
+#include <QTemporaryDir>
+#include <QtTest>
+#include <cmath>
+
+using namespace echem;
+
+struct Cell {
+    double massMg = 2, first = 150, last = 140;   // mAh/g: first charge, and the capacity at the slowest rate
+    double cv = 0.05, firstOut = 140;             // constant-voltage share of the first charge; first discharge
+    double fade = 0.93;                           // capacity from one rate to the next
+    double vStart = 3.2, vTop = 4.0;
+    bool stopInCharge = false, rests = false;
+};
+
+static CyclerData make(const Cell &c) {
+    CyclerData d;
+    d.activeMassG = c.massMg / 1e3, d.nominalAh = 0.17 * d.activeMassG;
+    double t = 0;
+    int step = 0;
+    const auto record = [&](int cyc, CycStep k, double st, double v, double i, double q) {
+        const bool ch = isCharge(k);
+        d.cycle << cyc, d.step << step, d.stepCount << step, d.kind << k, d.t << t + st, d.stepT << st, d.v << v, d.i << i;
+        d.qCharge << (ch ? q : 0), d.qDischarge << (isDischarge(k) ? q : 0), d.eCharge << (ch ? q * v : 0), d.eDischarge << (isDischarge(k) ? q * v : 0);
+    };
+    ++step, record(1, CycStep::Rest, 0, c.vStart, 0, 0), record(1, CycStep::Rest, 600, c.vStart, 0, 0), t += 601;
+    const double rate[] = {0.1, 0.2, 0.5, 1, 2, 0.1};
+    int cyc = 0;
+    for (int b = 0; b < 6; ++b)
+        for (int k = 0; k < 5; ++k) {
+            ++cyc;
+            const double level = c.last * (b == 5 ? 1 : std::pow(c.fade, b)) * d.activeMassG / 1e3, i = rate[b] * d.nominalAh;
+            const double qc = cyc == 1 ? c.first * d.activeMassG / 1e3 : level * 1.002, qd = cyc == 1 ? c.firstOut * d.activeMassG / 1e3 : level;
+            const double cv = cyc == 1 ? c.cv : 0.03;
+            ++step;
+            const int n = 60;
+            for (int j = 0; j <= n; ++j) {
+                const double x = double(j) / n, q = qc * x;
+                if (c.stopInCharge && cyc == 30 && x > 0.4) return d;
+                const bool hold = x > 1 - cv;
+                record(cyc, CycStep::CccvCharge, qc * x / i * 3600, hold ? c.vTop : 3.45 + 0.02 * x + (c.vTop - 3.5) * std::pow(x / (1 - cv), 30), hold ? i * std::max(0.1, (1 - x) / cv) : i, q);
+            }
+            t += qc / i * 3600 + 1, ++step;
+            for (int j = 0; j <= n; ++j) {
+                const double x = double(j) / n;
+                record(cyc, CycStep::CcDischarge, qd * x / i * 3600, x < 0.8 ? 3.38 - 0.03 * x : 3.356 - 1.356 * std::pow((x - 0.8) / 0.2, 1.5), -i, qd * x);
+            }
+            t += qd / i * 3600 + 1;
+            if (c.rests && k == 4) ++step, record(cyc, CycStep::Rest, 0, 2.6 + 0.1 * b, 0, 0), record(cyc, CycStep::Rest, 600, 2.6 + 0.1 * b, 0, 0), t += 601;
+        }
+    return d;
+}
+static CyclerData anode() {   // cycles counted from the charge: the first discharge stands alone in cycle 1
+    CyclerData d;
+    d.activeMassG = 0.002;
+    double t = 0;
+    int step = 0;
+    const auto half = [&](int cyc, bool ch, double q) {
+        ++step;
+        for (int j = 0; j <= 50; ++j) {
+            const double x = j / 50.0, v = ch ? 0.1 + 0.1 * x + 1.3 * std::pow(x, 20) : 0.05 + (cyc == 1 ? 2.7 : 1.4) * std::pow(1 - x, 20);
+            d.cycle << cyc, d.step << step, d.stepCount << step, d.kind << (ch ? CycStep::CcCharge : CycStep::CcDischarge), d.t << t + 720 * j, d.stepT << 720 * j, d.v << v;
+            d.i << (ch ? 1 : -1) * 7e-5, d.qCharge << (ch ? q * x : 0), d.qDischarge << (ch ? 0 : q * x), d.eCharge << 0, d.eDischarge << 0;
+        }
+        t += 36001;
+    };
+    half(1, false, 7e-4);
+    for (int c = 2; c < 8; ++c) half(c, true, 5.6e-4), half(c, false, 5.65e-4);
+    return d;
+}
+static QString all(const Result &r) {
+    QString s;
+    for (const Finding &f : r.findings) s += f.text + QLatin1Char(' ') + f.advice + QLatin1Char('\n');
+    return s;
+}
+static double value(const Result &r, const char *name, double *error = nullptr) {
+    for (const Quantity &q : r.values)
+        if (q.name.startsWith(QLatin1String(name))) { if (error) *error = q.error; return q.value; }
+    return kNaN;
+}
+static Result run(const CyclerData &d, CyclingDetail *det = nullptr, double massError = 0) {
+    CyclingInput in;
+    in.data = d, in.massErrorG = massError;
+    return cycling(in, det);
+}
+
+class TestComparison : public QObject {
+    Q_OBJECT
+private slots:
+    void lithiumAtTheStart() {
+        CyclingDetail det;
+        double e = 0;
+        const Result r = run(make({2, 110, 150, 0.05, 145}), &det);
+        QVERIFY(det.first.kind == CellKind::CathodeLi);
+        QVERIFY(std::abs(value(r, "Lithium not in the material") - 35) < 0.1);
+        QVERIFY(std::abs(value(r, "Share of the lithium") - 24.1) < 0.1);
+        QVERIFY(all(r).contains("of the lithium that the material can take was not in it at the start"));
+        QVERIFY(!all(r).contains("SEI") && !all(r).contains("Do not report"));
+        for (const Finding &f : r.findings) if (f.text.startsWith("First cycle")) QVERIFY(f.level == Finding::Note);
+        QVERIFY(r.values.first().name.startsWith("Capacity at"));   // a rate test: its capacities lead
+        QVERIFY(std::isnan(value(r, "Retention at")));
+        value(r, "First charge", &e);
+        QVERIFY(std::abs(e - 5.5) < 0.05);   // 0.1 mg in 2 mg
+        run(make({2, 110, 150, 0.05, 145}), nullptr, 2e-5);
+        value(run(make({2, 110, 150, 0.05, 145}), nullptr, 2e-5), "First charge", &e);
+        QVERIFY(std::abs(e - 1.1) < 0.02);
+        QVERIFY(det.first.belowPlateau > 0.05 && det.first.belowPlateau < 0.2);
+    }
+    void activation() {
+        CyclingDetail det;
+        const Result r = run(make({2, 95, 100, 0.4, 75}), &det);
+        QVERIFY(det.first.activation && std::abs(det.first.cvShare - 0.4) < 0.05);
+        QVERIFY(all(r).contains("activation, the material was not reached fully") && all(r).contains("Repeat at a lower rate"));
+        QVERIFY(!all(r).contains("SEI"));
+    }
+    void almostDeadFirstCycle() {
+        CyclingDetail det;
+        const Result r = run(make({2, 1, 140, 0.05, 3}), &det);
+        QVERIFY(det.first.dead && std::isnan(det.first.missing) && all(r).contains("Almost no charge passed"));
+    }
+    void otherCells() {
+        CyclingDetail det;
+        Result r = run(anode(), &det);
+        QVERIFY(det.first.kind == CellKind::AnodeLi && det.first.cycle == 1);
+        QVERIFY(std::abs(value(r, "First-cycle coulombic efficiency") - 80) < 0.1 && all(r).contains("SEI"));
+        Cell full;
+        full.vStart = 0.2;
+        r = run(make(full), &det);
+        QVERIFY(det.first.kind == CellKind::FullCell && all(r).contains("SEI"));
+        full.vStart = 3.3, full.massMg = 20000;
+        r = run(make(full), &det);
+        QVERIFY(det.first.kind == CellKind::Auto && all(r).contains("Choose the kind of cell"));
+    }
+    void conflicts() {
+        CyclerData d = make({2, 150, 140, 0.05, 140, 0.93, 3.2, 4.5, true});
+        d.path = QStringLiteral("Cell A 2.5-4.3 V 3 mg.csv");
+        const Result r = run(d);
+        QCOMPARE(all(r).count("The name says 2.5–4.3 V, the cell was charged to 4.50 V."), 1);
+        QCOMPARE(all(r).count("3 mg, but"), 1);
+        QCOMPARE(all(r).count("The records stop within the charge of cycle 30"), 1);
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath("empty.ndax"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        QString why;
+        QVERIFY(!readNeware(f.fileName(), &d, &why) && why.contains("empty"));
+    }
+    void resistanceComparesLikeWithLike() {
+        // a rest before each new current only, at another voltage each time: nothing to compare
+        Cell c;
+        c.rests = true;
+        QVERIFY(!all(run(make(c))).contains("resistance grows"));
+    }
+    void groups() {
+        QCOMPARE(twinGroups({"Electrolyte A-1", "Electrolyte A-2", "Electrolyte B-1"}),
+                 QStringList({"Electrolyte A", "Electrolyte A", "Electrolyte B"}));
+        QCOMPARE(twinGroups({"Mix (7-2-1)-1", "Mix (7-2-1)-2"}), QStringList({"Mix (7-2-1)", "Mix (7-2-1)"}));
+        QCOMPARE(twinGroups({"Cell 1 slow 01-02-26", "Cell 2 slow 01-02-26"}), QStringList({"Cell slow", "Cell slow"}));
+    }
+    void twins() {
+        QTemporaryDir tmp;
+        const QString dir = qEnvironmentVariable("SYNTH_DIR", tmp.path());
+        const QVector<QPair<QString, Cell>> made{{"Electrolyte A-1", {5.1, 126, 119, 0.05, 119}}, {"Electrolyte A-2", {5.6, 124, 117, 0.05, 117}},
+                                                 {"Electrolyte B-1", {4.9, 152, 119, 0.06, 120}}, {"Electrolyte B-2", {5.4, 149, 117, 0.06, 118}},
+                                                 {"Electrolyte C-1", {5.2, 121, 92, 0.2, 90, 0.9}}, {"Electrolyte C-2", {5.2, 119, 90, 0.2, 88, 0.9}}};
+        QVector<CompareCell> cells;
+        QStringList names;
+        for (const auto &m : made) {
+            QString why;
+            const QString f = dir + '/' + m.first + ".csv";
+            QVERIFY2(writeCyclerCsv(f, make(m.second), &why), qPrintable(why));
+            CompareCell c;
+            CyclingInput in;
+            QVERIFY2(readCyclerFile(f, &in.data, &why), qPrintable(why));
+            cycling(in, &c.det);
+            c.name = m.first, c.massG = c.det.massG, c.nominalAh = in.data.nominalAh;
+            cells << c, names << m.first;
+        }
+        for (int k = 0; k < 6; ++k) cells[k].group = twinGroups(names)[k];
+        const Comparison c = compareCells(cells);
+        QCOMPARE(c.groups.size(), 3);
+        const auto row = [&](const char *n) { for (const CompareRow &r : c.rows) if (r.name.startsWith(QLatin1String(n))) return r; return CompareRow(); };
+        const CompareRow slow = row("Capacity at 17 mA/g");
+        QCOMPARE(slow.groups.size(), 3);
+        QCOMPARE(slow.groups[0].n, 2);
+        QVERIFY(std::abs(slow.groups[0].mean - 118) < 0.3);
+        QVERIFY(slow.differences[0].verdict.startsWith("within") && slow.differences[1].verdict.startsWith("beyond"));
+        QVERIFY(row("First charge / first").differences[0].verdict.startsWith("beyond"));
+        QVERIFY(row("Capacity again at 17").groups[2].n == 2);
+        QVERIFY(c.findings.size() == 1 && c.findings[0].text.contains("same mass"));
+        QCOMPARE(comparisonCsv(c, cells).count('\n'), c.rows.size() + 1);
+        cells.removeAt(3), cells.removeAt(1), cells.removeAt(3);   // one cell in each group
+        QVERIFY(compareCells(cells).rows[0].differences[0].verdict.startsWith("no twins"));
+    }
+};
+QTEST_MAIN(TestComparison)
+#include "test_comparison.moc"

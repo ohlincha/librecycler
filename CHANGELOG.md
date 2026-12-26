@@ -1,5 +1,20 @@
 # Changes
 
+## 0.8.1
+
+- The first cycle is read for the kind of cell (cathode or anode against lithium, full cell): from the voltages, or chosen beside the verdict.
+  A cathode's loss was explained by the anode's surface layer (SEI).
+- Cathode against lithium: lithium that was not in the material at the start, in mAh/g and %. Activation is named, with what to do.
+- An anode whose first discharge stands in a cycle of its own gets its first efficiency.
+- **Compare open tests** (File): twins in groups, capacity at each current, differences against the scatter of the twins, plot, export.
+- A rate test begins with the capacity at each current; retention is left out where it says nothing about ageing.
+- The growth of the DC resistance compares the same current from the same voltage only; it mixed rates before.
+- Weighing error: entered or assumed (0.1 mg), carried into every mAh/g. No "± 0".
+- Share of the first charge at constant voltage and of the first discharge below the plateau.
+- Said once: voltage window in the name against the test, the same mass in several cells, an empty file, a file exported while the test ran.
+- Command line without a window: `librecycler-cli --summary FILE... [--compare] [--json]`. `LibreCycler --help` prints and returns.
+  New commands for the open window: `compare`, `texts`, `picture FILE WIDTHxHEIGHT`, `set masserror`, `set cell`.
+
 ## 0.8.0
 
 - LibreCycler has its own repository; earlier versions: LibreEchem. An update keeps settings and files.

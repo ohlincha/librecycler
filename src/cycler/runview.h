@@ -30,6 +30,7 @@ public:
     void setCellName(const QString &name) { cellName_ = name; }
     QString cell() const { return cellName_.value_or(data_.barcode); }
     const echem::CyclerData &data() const { return data_; }
+    const echem::CyclingDetail &detail() const { return det_; }
     echem::CyclerData exportData() const;   // the data with the cell's name
     void setCyclesInTotal(bool shown, int cycles);   // for a running test whose schedule is not known; 0: unknown
     void setTimeLeft(const QString &text, const QString &tip);
@@ -81,11 +82,12 @@ private:
     int firstCycle_ = 0, lastCycle_ = 0, manualFirst_ = 0, manualLast_ = 0;
     bool hasCycles_ = false;
     CycleRuler *ruler_ = nullptr;
+    QComboBox *kind_ = nullptr;   // what the cell is: decides what the first cycle means
     QCheckBox *follow_ = nullptr;
     QTabBar *views_ = nullptr;
     Plot *plot_ = nullptr;
     QTreeWidget *tree_ = nullptr;
-    QDoubleSpinBox *mass_ = nullptr, *dqBin_ = nullptr;
+    QDoubleSpinBox *mass_ = nullptr, *massError_ = nullptr, *dqBin_ = nullptr;
     QSpinBox *first_ = nullptr, *last_ = nullptr, *dqCycle_ = nullptr;
     QComboBox *refCycle_ = nullptr;   // After formation (resolved cycle shown) / First cycle / a typed cycle number
     bool refSync_ = false;   // the next analysis sets the box even while it has the focus

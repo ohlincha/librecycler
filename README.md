@@ -31,6 +31,9 @@ Open .ndax, .nda (BTS 7, 8, 9), .ndc, or the Excel export of BTS.
 - Rate tests are found by themselves; retention is given at one current only
 - Voltage profiles, dQ/dV, resistance, temperature
 - A verdict in words: what is wrong, what is still valid
+- The first cycle read for the cell it comes from: cathode or anode against lithium, or full cell; lithium missing at the start as a result
+- Cells compared: twins in groups, mean and range at each current, differences against the scatter of the twins
+- The error of the weighing in every mAh/g
 - Excel export; *Open and join* combines the files of a test that was restarted
 
 ## Temperature
@@ -40,7 +43,15 @@ records and shown against time or per cycle. Tried with a real sensor on Linux, 
 
 ## From the command line
 
-`librecycler-cli` does in the open window whatever a user can do there, for scripts and AI assistants. Answers are JSON.
+Without a window, for one file or many:
+
+```
+librecycler-cli --summary cell-1.ndax cell-2.ndax --compare
+librecycler-cli --summary cell-1.ndax --json
+librecycler-cli --help
+```
+
+`librecycler-cli` also does in the open window whatever a user can do there, for scripts and AI assistants. Answers are JSON.
 
 ```
 librecycler-cli channels

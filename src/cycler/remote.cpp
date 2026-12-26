@@ -1,4 +1,5 @@
 #include "cycler/remote.h"
+#include "cycler/compareview.h"
 
 #include "app/plot.h"
 #include "app/theme.h"
@@ -214,12 +215,46 @@ CyclerRemote::CyclerRemote(CyclerWindow *w) : QObject(w), w_(w) {
         for (const QMenu *m : w_->findChildren<QMenu *>()) for (QAction *x : m->actions()) if (x->text() == u("Show measured &points") && x->isChecked() != (a[0] == u("on"))) x->trigger();
         return ok({{u("points"), a[0]}});
     });
-    add("picture", "FILE.png [--replace]", "A picture of the window", "picture window.png", [this](QStringList a) {
+    add("compare", "[group NAME=TEXT | with GROUP | export FILE.csv|FILE.png]", "The open tests side by side: twins in groups, differences against their scatter", "compare", [this](const QStringList &a) {
+        CompareView *c = w_->compareOpen();
+        if (!c) return no(u("Open two or more tests with a complete cycle first."), {u("open FILE FILE")});
+        const QString k = a.value(0).toLower(), v = a.mid(1).join(' ');
+        if (k == u("group") && !(v.contains('=') && c->setGroup(v.section('=', 1), v.section('=', 0, 0)))) return no(u("Which cells?"), {u("compare group NAME=TEXT")});
+        if (k == u("with") && !c->setReference(v)) return no(u("No such group: ") + v, {u("compare")});
+        if (k == u("export")) {
+            const QString f = path(v);
+            if (f.isEmpty() || QFileInfo::exists(f)) return no(f.isEmpty() ? u("Which file?") : u("%1 exists.").arg(f), {u("compare export FILE.csv")});
+            if (!c->writeTo(f)) return no(u("Not saved: ") + f, {u("compare export FILE.csv")});
+        } else if (!k.isEmpty() && k != u("group") && k != u("with")) return no(u("What?"), {u("compare"), u("compare group NAME=TEXT"), u("compare with GROUP"), u("compare export FILE.csv")});
+        return ok({{u("comparison"), c->text()}});
+    });
+    add("texts", "", "Every text in view: labels, buttons, tabs, table headings", "texts", [this](const QStringList &) {
+        QJsonArray t;
+        for (const QWidget *x : w_->findChildren<QWidget *>()) {
+            if (!x->isVisible()) continue;
+            QString s;
+            if (const auto *l = qobject_cast<const QLabel *>(x)) s = l->text();
+            else if (const auto *b = qobject_cast<const QAbstractButton *>(x)) s = b->text();
+            else if (const auto *c = qobject_cast<const QComboBox *>(x)) s = c->currentText();
+            else if (const auto *e = qobject_cast<const QTextBrowser *>(x)) s = e->toPlainText();
+            if (!s.isEmpty()) t << s;
+        }
+        for (int i = 0; i < w_->tabs_->count(); ++i) t << w_->tabs_->tabText(i);
+        return ok({{u("texts"), t}});
+    });
+    add("picture", "FILE.png [WIDTHxHEIGHT] [--replace]", "A picture of the window, also in another size", "picture window.png 1366x768", [this](QStringList a) {
         const bool replace = a.removeAll(u("--replace"));
+        static const QRegularExpression size(u("^(\\d{3,4})x(\\d{3,4})$"));
+        QSize want;
+        if (const auto m = size.match(a.value(a.size() - 1)); a.size() > 1 && m.hasMatch()) want = QSize(m.captured(1).toInt(), m.captured(2).toInt()), a.removeLast();
         const QString f = path(a.join(' '));
         if (f.isEmpty()) return no(u("Which file?"), {u("picture FILE.png")});
         if (!replace && QFileInfo::exists(f)) return no(u("%1 exists. Replace it?").arg(f), {u("picture ") + f + u(" --replace")});
-        return w_->grab().save(f) ? ok({{u("file"), f}}) : no(u("Not saved: ") + f, {u("picture FILE.png")});
+        const QSize before = w_->size();
+        if (want.isValid()) w_->resize(want), QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        const QImage shot = w_->grab().toImage();
+        if (want.isValid()) w_->resize(before);
+        return shot.save(f) ? ok({{u("file"), f}, {u("size"), u("%1x%2").arg(shot.width()).arg(shot.height())}}) : no(u("Not saved: ") + f, {u("picture FILE.png")});
     });
     add("quit", "[--yes]", "Closes the program; --yes: also while it follows BTS or a run goes on", "quit", [this](const QStringList &a) {
         const bool yes = a.contains(u("--yes"));
@@ -393,16 +428,18 @@ void CyclerRemote::addRun() {
         r->first_->setValue(lo), r->last_->setValue(int(y)), r->first_->setValue(int(x));   // neither box holds the other back
         return ok(state());
     });
-    shown("set", "mass MG | reference formation|first|N | dqcycle N | dqstep MV | temperature time|cycle", "Settings of the test shown", "set reference 3", [this](RunView *r, const QStringList &a) {
+    shown("set", "mass MG | masserror MG | cell voltages|cathode|anode|full | reference formation|first|N | dqcycle N | dqstep MV | temperature time|cycle", "Settings of the test shown", "set reference 3", [this](RunView *r, const QStringList &a) {
         const QString k = a.value(0).toLower(), v = a.value(1).toLower();
         QJsonObject e;
         if (k == u("mass")) e = put(r->mass_, v);
+        else if (k == u("masserror")) e = put(r->massError_, v);
+        else if (k == u("cell") && (v == u("voltages") || cellKindFrom(v) != CellKind::Auto)) r->kind_->setCurrentIndex(int(cellKindFrom(v)));
         else if (k == u("dqcycle")) e = put(r->dqCycle_, v);
         else if (k == u("dqstep")) e = put(r->dqBin_, v);
         else if (k == u("temperature") && (v == u("time") || v == u("cycle"))) r->tempAgainst_->setCurrentIndex(v == u("cycle")), emit r->tempAgainst_->activated(v == u("cycle"));
         else if (k == u("reference") && (v == u("formation") || v == u("first"))) r->refCycle_->setCurrentIndex(v == u("first")), emit r->refCycle_->activated(v == u("first"));
         else if (k == u("reference") && v.toInt() > 0) r->refCycle_->setEditText(v), emit r->refCycle_->lineEdit()->editingFinished();
-        else return no(u("What?"), {u("mass MG"), u("reference formation"), u("reference first"), u("reference N"), u("dqcycle N"), u("dqstep MV"), u("temperature time"), u("temperature cycle")});
+        else return no(u("What?"), {u("mass MG"), u("masserror MG"), u("cell cathode"), u("cell anode"), u("cell full"), u("cell voltages"), u("reference formation"), u("reference first"), u("reference N"), u("dqcycle N"), u("dqstep MV"), u("temperature time"), u("temperature cycle")});
         return e.isEmpty() ? ok(state()) : e;
     });
     shown("table", "[values|cycles]", "The key numbers, or the table of cycles and steps", "table cycles", [](RunView *r, const QStringList &a) {
@@ -509,7 +546,7 @@ void CyclerRemote::bind() {
         for (QWidget *b : std::initializer_list<QWidget *>{r->first_, r->last_, r->follow_}) name(b, "cyclerange");
         name(r->total_, "cycles");
     }
-    const std::pair<const char *, const char *> entries[] = {{"Open…", "open"}, {"Open and join…", "open"}, {"Replay a capture…", "replay"}, {"Open capture folder…", "folder"},
+    const std::pair<const char *, const char *> entries[] = {{"Open…", "open"}, {"Open and join…", "open"}, {"Compare open tests", "compare"}, {"Replay a capture…", "replay"}, {"Open capture folder…", "folder"},
         {"USB thermometer…", "thermometer"}, {"Quit", "quit"}, {"Show measured &points", "points"}, {"&Light", "theme"}, {"&Dark", "theme"}, {"Follow the &desktop", "theme"}, {"Instructions", "help"}, {"Methods", "help"},
         {"References", "help"}, {"Following BTS live", "help"}, {"About LibreCycler", "help"}, {"Save as (LibreCycler record)…", "save"}, {"Export to Excel…", "export"}, {"Export for AI (Markdown summary)…", "export"}};
     for (const QMenu *m : w.findChildren<QMenu *>()) for (QAction *a : m->actions()) for (const auto &[text, cmd] : entries) if (a->text() == u(text)) name(a, cmd);

@@ -31,6 +31,7 @@ public:
     CyclerWindow();
     ~CyclerWindow() override;
     void openFiles(const QStringList &paths, bool join = false);
+    class CompareView *compareOpen();   // the open tests side by side; null: fewer than two
     void startSimulation();
     void showView(int view);
     void startLive();

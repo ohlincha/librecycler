@@ -1,5 +1,6 @@
 #include "app/theme.h"
 #include "cycler/cyclerwindow.h"
+#include "cycler/compareview.h"
 #include "cycler/remote.h"
 
 #include "cycler/channeloverview.h"
@@ -247,6 +248,9 @@ void CyclerWindow::buildMenus() {
                                  QStringLiteral("Could not open %1.").arg(QDir::toNativeSeparators(dir)));
     });
     file->addSeparator();
+    file->addAction(QStringLiteral("Compare open tests"), this, [this] {
+        if (!compareOpen()) warn(QStringLiteral("Compare open tests"), QStringLiteral("Open two or more tests with a complete cycle first."));
+    });
     file->addAction(QStringLiteral("USB thermometer…"), this, [this] { thermo_->edit(); });
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
     Theme::addAppearanceMenu(menuBar(), this);
@@ -418,7 +422,31 @@ RunView *CyclerWindow::addRun(const QString &title, RunSource source) {
     return view;
 }
 
+CompareView *CyclerWindow::compareOpen() {
+    QVector<CompareCell> cells;
+    CompareView *view = nullptr;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        if (auto *c = qobject_cast<CompareView *>(tabs_->widget(i))) view = c;
+        const auto *r = qobject_cast<RunView *>(tabs_->widget(i));
+        if (!r || !r->detail().first.cycle) continue;
+        CompareCell c;
+        c.name = !r->data().path.isEmpty() ? QFileInfo(r->data().path).completeBaseName() : !r->cell().isEmpty() ? r->cell() : tabs_->tabText(i);
+        c.det = r->detail(), c.massG = r->detail().massG, c.nominalAh = r->data().nominalAh;
+        cells << c;
+    }
+    if (cells.size() < 2) return nullptr;
+    if (!view) view = new CompareView(tabs_), tabs_->addTab(view, QStringLiteral("Comparison"));
+    view->setCells(cells);
+    tabs_->setCurrentWidget(view);
+    return view;
+}
+
 void CyclerWindow::closeRun(int index) {
+    if (auto *c = qobject_cast<CompareView *>(tabs_->widget(index))) {
+        tabs_->removeTab(index);
+        c->deleteLater();
+        return;
+    }
     auto *view = qobject_cast<RunView *>(tabs_->widget(index));
     if (!view) return;
     if (view == simulation_) simulation_ = nullptr;

@@ -1,5 +1,6 @@
 // LibreCycler: battery cycling data (Neware .nda/.ndax, its own records) and a simulated cycler channel.
 //   LibreCycler [FILE...]                    opens each file in its own tab
+//   LibreCycler --help, --summary FILE...    answers on the console, no window (on Windows: librecycler-cli)
 //   LibreCycler --remote COMMAND [arguments]  drives the window that is open (on Windows: librecycler-cli, with a console)
 //   LIBRECYCLER_SHOT=out.png,SECONDS[,VIEW]  save a screenshot (of view VIEW) and quit
 //   LIBRECYCLER_RUN=1                        start the simulated cell (LIBRECYCLER_SIM_SPEED: × real time, 3600)
@@ -8,6 +9,7 @@
 //   LIBRECYCLER_LISTEN=interface[,port]       listen at once (Listen mode; recording in the folder last chosen)
 //   LIBRECYCLER_SHOT_DIALOG=out.png[,SECONDS] save a screenshot of the live-session dialog and quit
 #include "app/theme.h"
+#include "cli/summary.h"
 #include "cycler/cyclerwindow.h"
 #include "cycler/livedialog.h"
 #include "cycler/remote.h"
@@ -21,6 +23,11 @@
 #include <QTimer>
 
 int main(int argc, char **argv) {
+    {   // --help, --version, --summary: answered without a window
+        QStringList a;
+        for (int k = 1; k < argc; ++k) a << QString::fromLocal8Bit(argv[k]);
+        if (isSummaryCommand(a)) return summaryCommand(a);
+    }
     if (argc > 1 && !qstrcmp(argv[1], "--remote")) {
         QCoreApplication client(argc, argv);
         return cyclerRemote(client.arguments().mid(2));

@@ -409,6 +409,21 @@ RunView::RunView(const QString &name, bool live, QWidget *parent) : QWidget(pare
     copy_->setProperty("chip", true);
     copy_->setProperty("small", true);
     copy_->setEnabled(false);
+    auto *errorName = new QLabel(QStringLiteral("Weighing error"), this);
+    summary->addWidget(errorName);
+    massError_ = decimal(this, 0, 1000, 0, QStringLiteral(" mg"));
+    massError_->setPrefix(QStringLiteral("± "));
+    massError_->setSpecialValueText(QStringLiteral("± 0.1 mg (assumed)"));
+    massError_->setToolTip(QStringLiteral("Error of the weighing. Not given: 0.1 mg is assumed. It goes into every mAh/g."));
+    summary->addWidget(massError_);
+    kind_ = new QComboBox(this);
+    kind_->addItems({QStringLiteral("Cell: from voltages"), QStringLiteral("Cathode against Li"), QStringLiteral("Anode against Li"), QStringLiteral("Full cell")});
+    kind_->setToolTip(QStringLiteral("What the cell is. The first cycle means something else in each."));
+    summary->addWidget(kind_);
+    for (QWidget *w : {static_cast<QWidget *>(massError_), static_cast<QWidget *>(kind_)}) w->setProperty("commands", "set");
+    // a running test: this row holds the time left; both are asked for when its file is opened (or by "set")
+    for (QWidget *w : {static_cast<QWidget *>(errorName), static_cast<QWidget *>(massError_), static_cast<QWidget *>(kind_)}) w->setVisible(!live);
+    connect(massError_, &QDoubleSpinBox::editingFinished, massError_, [this] { massError_->clearFocus(); });
     summary->addWidget(copy_);
     layout->addLayout(summary);
 
@@ -423,7 +438,7 @@ RunView::RunView(const QString &name, bool live, QWidget *parent) : QWidget(pare
     values_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     values_->setSelectionMode(QAbstractItemView::NoSelection);
     findings_ = new QTextBrowser(result);
-    result->setSizes({690, 530});   // the quantities' names in full; the findings wrap
+    result->setSizes({750, 470});   // the quantities' names in full; the findings wrap
     layout->addWidget(result, 2);
 
     connect(views_, &QTabBar::currentChanged, this, [this](int i) {
@@ -436,6 +451,8 @@ RunView::RunView(const QString &name, bool live, QWidget *parent) : QWidget(pare
     });
     connect(copy_, &QPushButton::clicked, this, &RunView::copyResult);
     connect(tree_, &QTreeWidget::itemExpanded, this, &RunView::addRecords);
+    connect(massError_, &QDoubleSpinBox::valueChanged, this, [this] { analyse(); });
+    connect(kind_, &QComboBox::currentIndexChanged, this, [this] { analyse(); });
     connect(mass_, &QDoubleSpinBox::valueChanged, this, [this] { massEdited_ = true; analyse(); });
     connect(refCycle_, &QComboBox::activated, this, [this](int i) {
         refSync_ = true;   // a choice made: the box follows it at once
@@ -505,6 +522,7 @@ void RunView::renderFindings() {
     // which tabs a finding is about (none: the whole test)
     auto tabsOf = [&](const Finding &f) {
         const QString x = f.text.toLower();
+        if (x.startsWith(QStringLiteral("first cycle"))) return QVector<int>{VProfiles, VCapacity, VEfficiency};
         QVector<int> v;
         for (const auto &tp : topics)
             if (std::any_of(tp.second.cbegin(), tp.second.cend(), [&](const QString &k) { return x.contains(k); })) v += tp.first;
@@ -780,6 +798,8 @@ void RunView::analyse() {
     CyclingInput in;
     in.data = data_;
     in.massG = mass_->value() / 1e3;
+    in.massErrorG = massError_->value() / 1e3;
+    in.kind = CellKind(kind_->currentIndex());
     in.referenceCycle = refValue();
     in.running = unfinished_;
     det_ = {};

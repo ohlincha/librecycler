@@ -10,6 +10,21 @@ voltage hysteresis (resistance and kinetics). The open cycle is excluded from bo
 <p>When to trust it: the coulombic efficiency of a standard cycler channel is good to a few tenths of a per cent at
 best. Values above 100 % over many cycles mean the cycle is counted the wrong way round, a shuttle reaction, or a
 current offset, not a better cell. Telling 99.9 % from 99.99 % needs high-precision coulometry [1].</p>
+<h3>First cycle</h3>
+<p>What the first cycle means depends on the cell: <b>Cell</b> beside the verdict says what it is, or the program takes it from the voltage
+window and the first step and says so. Cathode against lithium: when the first discharge is larger than the first charge, the difference is
+lithium that was not in the material at the start. An electrode that was partly charged before the test counts, too. When 20 % or more of the first
+charge went in at constant voltage and the capacity rises later, or it rises by a quarter, the material was not reached fully (activation): repeat at a lower rate.
+Anode or full cell: the loss is mostly the surface layer (SEI). The share of the discharge below the plateau counts what lies
+more than 0.2 V under it; a sloping curve has none.</p>
+<h3>Errors</h3>
+<p>The error of the mass goes into every mAh/g: enter it in <b>Weighing error</b>; without it 0.1 mg is assumed. It shifts all capacities of a cell together, so ratios
+do not contain it. The cycler's counters are taken as good to 0.1 % (assumed).</p>
+<h3>Comparing cells</h3>
+<p>File ▸ <b>Compare open tests</b>. Cells with the same name but a number are twins and form a group; type another name to regroup. Capacities are
+compared at the same current per gram (within 15 %). A difference counts as beyond the scatter when it is larger than Student's t (95 %) times the
+pooled standard deviation within the groups, or the error of the mass if that is larger. With two cells in each group only
+large differences can be shown. Without twins the scatter is not known.</p>
 <h3>Retention and fade</h3>
 <p>Retention is each cycle's capacity (the half that comes back out) over the reference cycle's. The reference is the
 first complete cycle after formation: leading cycles whose coulombic efficiency is below 0.9 × the typical value at
@@ -50,7 +65,7 @@ capacity, a steep start and the good cycles beside a low one are not. A fitted c
 <h3>DC resistance</h3>
 <p>Where a charge or discharge starts after a rest, ΔV/ΔI between the last rest record and the first record with
 current. It includes the polarisation built up until that first record; record at 0.1 s or faster at step starts for
-an ohmic value.</p>
+an ohmic value. Growth is given only from steps of the same current, after a rest that followed the same current, from the same voltage (within 0.05 V) and after the same delay.</p>
 <h3>Charge at constant voltage</h3>
 <p>In a CCCV charge, the share of the charge passed at the upper voltage with the current below 95 % of the step's highest. The
 constant-voltage part of the charge changes as a cell ages [7]. A cell with a high resistance reaches its upper voltage early and takes

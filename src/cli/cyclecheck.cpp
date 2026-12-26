@@ -78,12 +78,12 @@ int main(int argc, char **argv) {
             if (!x.advice.isEmpty()) out << "      -> " << x.advice << "\n";
         }
         if (cycles) {
-            out << "cycle\tqCharge\tqDischarge\teCharge\teDischarge\tce\tvCharge\tvDischarge\tiCharge\tiDischarge\tretention\ttStart\ttEnd\n";
+            out << "cycle\tqCharge\tqDischarge\teCharge\teDischarge\tce\tvCharge\tvDischarge\tiCharge\tiDischarge\tretention\ttStart\ttEnd\trCharge\trDischarge\trDelay\n";
             for (const CycleRow &c : det.rows)
                 out << c.cycle << "\t" << num(c.qCharge) << "\t" << num(c.qDischarge) << "\t" << num(c.eCharge) << "\t"
                     << num(c.eDischarge) << "\t" << num(c.ce) << "\t" << num(c.vCharge) << "\t" << num(c.vDischarge) << "\t"
                     << num(c.iCharge) << "\t" << num(c.iDischarge) << "\t" << num(c.retention) << "\t" << num(c.tStart) << "\t"
-                    << num(c.tEnd) << "\n";
+                    << num(c.tEnd) << "\t" << num(c.rCharge) << "\t" << num(c.rDischarge) << "\t" << num(c.rDelay) << "\n";
         }
         if (records) {
             out << "record\tt\tcycle\tstep\tstepCount\tkind\tv\ti\tqCharge\tqDischarge\teCharge\teDischarge\n";

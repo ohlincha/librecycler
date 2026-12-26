@@ -23,6 +23,8 @@ struct CycleRow {
     double cvShare = kNaN;      // fraction of the charge passed at constant voltage (CCCV charge)
     double retention = kNaN;    // the cycle's capacity over the reference cycle's
     double rCharge = kNaN, rDischarge = kNaN;   // ohm: DC resistance from the voltage step when the current switches on
+    double rCurrent = kNaN, rFrom = kNaN;       // A, V: the size of that current step, and the voltage before it
+    double rBefore = kNaN;      // A: the current that ran before the rest (it sets what still relaxes)
     double rDelay = kNaN;       // s: how long after the switch the first record came (the resistance includes this much polarisation)
     bool flagged = false;       // a data-quality check marks this cycle (see the findings)
     double tStart = 0, tEnd = 0;   // s
@@ -35,11 +37,41 @@ struct CycleTemperature {
 };
 QVector<CycleTemperature> cycleTemperatures(const CyclerData &d);
 
+// what the cell is: decides what the first cycle means
+enum class CellKind { Auto, CathodeLi, AnodeLi, FullCell };
+QString cellKindName(CellKind k);
+CellKind cellKindFrom(const QString &word);   // "cathode", "anode", "full"; anything else: Auto
+
+// The first complete cycle. q1: the half that runs first, q2: the half that follows (Ah)
+struct FirstCycle {
+    CellKind kind = CellKind::Auto;   // Auto: could not be told from the voltages
+    bool told = false;                // the user said so
+    int cycle = 0;                    // 0: no complete cycle
+    bool fromStart = false;           // nothing was charged or discharged before it
+    bool chargeFirst = true;
+    double q1 = 0, q2 = 0;
+    double vStart = kNaN, vLow = kNaN, vHigh = kNaN;
+    double cvShare = kNaN;            // of the first charge, at constant voltage (fraction)
+    double plateau = kNaN, belowPlateau = kNaN;   // V; fraction of the first discharge more than 0.2 V under it
+    double laterBest = 0;             // the highest later capacity at the same current
+    int laterCycle = 0;
+    bool activation = false;          // the capacity rises afterwards (after a long constant-voltage step, or by a quarter)
+    bool dead = false;                // hardly any charge passed, against what the cell reaches later
+    double missing = kNaN;            // Ah: lithium not in the cathode at the start (first discharge - first charge)
+};
+// the voltage around which (within 0.05 V) at least 40 % of a discharge passes; NaN: a sloping curve
+double plateauVoltage(const QVector<double> &q, const QVector<double> &v);
+
+constexpr double kAssumedMassErrorG = 1e-4;     // a laboratory balance, electrode minus foil
+constexpr double kCounterError = 1e-3;          // relative, of the cycler's charge counters (assumed)
+
 struct CyclingInput {
     CyclerData data;
     double massG = 0;           // active material, g (0: from the file, or none)
     int referenceCycle = 0;     // retention relative to this cycle (0: the first complete cycle)
     bool running = false;       // still being measured: the last cycle is not finished
+    CellKind kind = CellKind::Auto;
+    double massErrorG = 0;      // standard error of the mass (0: not given, kAssumedMassErrorG is used and said)
 };
 
 // a model of capacity fade fitted to retention against cycle number
@@ -57,6 +89,9 @@ struct CyclingDetail {
     QVector<CycleRow> rows;     // every cycle that has charge passed
     bool chargeFirst = true;    // the test starts with a charge
     double massG = 0;           // the mass used for specific capacities (0: none)
+    double massErrorG = 0;      // used for the errors in mAh/g
+    bool massErrorAssumed = true;
+    FirstCycle first;
     int referenceCycle = 0;
     QVector<int> rateBreaks;    // cycles where the current changes (a rate test)
     // a rate test: the capacity that comes back out at each block of cycles at one current (within 15 %), in the order
@@ -87,6 +122,9 @@ struct CyclingDetail {
     QVector<double> fitCycles, fitRetention;   // the points the models were fitted to
     QVector<int> outliers;      // cycles whose retention lies far off the best model
 };
+
+FirstCycle firstCycle(const CyclerData &d, const CyclingDetail &det, CellKind told = CellKind::Auto);
+void sayFirstCycle(const FirstCycle &f, double massG, Result *r);   // its values and its finding
 
 Result cycling(const CyclingInput &in, CyclingDetail *detail = nullptr);
 CyclingDetail::RateFit fitRateCapability(const QVector<CyclingDetail::RateLevel> &levels);

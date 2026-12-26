@@ -418,6 +418,37 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
                                QStringLiteral("Check which is right and enter the active mass: specific capacities scale with it."));
     }
     const QVector<Run> rs = runs(d);
+    {   // the voltage window in the name against the one run
+        static const QRegularExpression win(QStringLiteral("(\\d(?:[.,]\\d+)?)\\s*V?\\s*(?:-|–|to)\\s*(\\d(?:[.,]\\d+)?)\\s*V\\b"), QRegularExpression::CaseInsensitiveOption);
+        double top = 0;
+        for (int k = 0; k < n; ++k)
+            if (isCharge(d.kind[k])) top = std::max(top, d.v[k]);
+        for (const QString &text : {d.remarks, d.barcode, QFileInfo(d.path).completeBaseName()}) {
+            const auto m = win.match(text);
+            if (!m.hasMatch() || !(top > 0)) continue;
+            const double said = m.captured(2).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
+            if (std::abs(top - said) <= 0.05) continue;
+            r.findings << make(top > said ? Finding::Warning : Finding::Note,
+                               QStringLiteral("The name says %1–%2 V, the cell was charged to %3 V.").arg(m.captured(1), m.captured(2)).arg(top, 0, 'f', 2),
+                               QStringLiteral("Check which is meant before comparing this cell with others."));
+            break;
+        }
+    }
+    // records that stop inside a charge or discharge: exported while the test ran, or stopped by hand
+    QString cutShort;
+    if (!in.running && rs.size() > 2 && (isCharge(rs.last().kind) || isDischarge(rs.last().kind))) {
+        const Run &u = rs.last();
+        const bool ch = isCharge(u.kind);
+        QVector<double> ends, endI;
+        for (int k = 0; k + 1 < rs.size(); ++k)
+            if (rs[k].kind == u.kind) ends << d.v[rs[k].b], endI << std::abs(d.i[rs[k].b]);
+        const double usual = median(ends);
+        const bool constantVoltage = u.kind == CycStep::CccvCharge || u.kind == CycStep::CvCharge;
+        if (std::isfinite(usual) && ((ch ? usual - d.v[u.b] : d.v[u.b] - usual) > 0.03 ||
+                                     (constantVoltage && ends.size() >= 3 && std::abs(d.i[u.b]) > 2 * *std::max_element(endI.cbegin(), endI.cend()))))
+            cutShort = QStringLiteral("The records stop within the %1 of cycle %2: the file was exported while the test ran, or the test was stopped there.")
+                           .arg(ch ? QStringLiteral("charge") : QStringLiteral("discharge")).arg(u.cycle);
+    }
 
     // ---- per cycle: the charge and discharge passed, energies, currents
     QMap<int, CycleRow> rows;
@@ -489,10 +520,16 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
         } else if (!in.running && prev > 0 && out < 0.9 * prev) {
             l.complete = false;
             l.ce = l.ee = kNaN;
-            r.findings << make(Finding::Note, QStringLiteral("The last cycle (%1) ends early, part-way through its second half: it is "
-                                                             "left out.").arg(l.cycle));
+            r.findings << make(Finding::Note, cutShort.isEmpty() ? QStringLiteral("The last cycle (%1) ends early, part-way through its second half: it is "
+                                                                                  "left out.").arg(l.cycle)
+                                                                 : cutShort + QStringLiteral(" That cycle is left out."));
+            cutShort.clear();
         }
     }
+    if (!cutShort.isEmpty())
+        r.findings << make(Finding::Note, cutShort + QStringLiteral(" That cycle is left out."),
+                           QStringLiteral("If the test went on, export it again when it has ended."));
+    if (!cutShort.isEmpty() && det.rows.last().cycle == rs.last().cycle) det.rows.last().complete = false;
     // the test's direction: that of its first complete cycle (a lone discharge before it, as BTS's cycle 1 often is when
     // the cell is first brought down, says nothing about how the cycles run); else that of the first cycle
     for (const CycleRow &row : det.rows)
@@ -675,18 +712,10 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
     const CycleRow &first = det.rows[complete.first()];
     // the first complete cycle need not be cycle 1: then it is named by its number
     const QString firstCe = first.cycle == 1 ? QStringLiteral("First-cycle coulombic efficiency") : QStringLiteral("Coulombic efficiency, cycle %1").arg(first.cycle);
-    if (std::isfinite(first.ce) && first.ce > 1.05)
-        r.findings << make(Finding::Warning,
-                           QStringLiteral("%2 %1 %: more charge came out than went in, so the cell "
-                                          "was not empty (or full) when the cycle started.").arg(QString::number(first.ce * 100, 'f', 0), firstCe),
-                           QStringLiteral("Do not report this efficiency; start the test from a defined state of "
-                                          "charge."));
-    else if (std::isfinite(first.ce))
-        r.findings << make(Finding::Note,
-                           QStringLiteral("%2 %1 %").arg(QString::number(first.ce * 100, 'f', 1), firstCe) +
-                               (first.ce < 0.9 && first.cycle == 1 ? QStringLiteral(": charge lost to forming the surface layer (SEI) and to "
-                                                                "irreversible reactions, normal for a new cell.")
-                                               : QStringLiteral(".")));
+    det.first = firstCycle(d, det, in.kind);
+    Result firstSaid;
+    sayFirstCycle(det.first, det.massG, &firstSaid);
+    r.findings << firstSaid.findings;
     {
         QVector<double> later;
         for (int j = 1; j < complete.size(); ++j)
@@ -921,7 +950,8 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
             if (det.rows[k].cycle > det.referenceCycle && det.rows[k].retention > hi) hi = det.rows[k].retention, at = det.rows[k].cycle;
         if (hi > 1.2) {
             erratic = true;
-            r.findings << make(Finding::Warning,
+            if (!(det.first.activation && det.first.cvShare >= 0.2) || std::isfinite(det.first.missing))   // else said with the first cycle
+                r.findings << make(Finding::Warning,
                                QStringLiteral("Retention reaches %1 % (cycle %2): the capacity rises far above the reference cycle's, so "
                                               "cycles to 80 % is not given.").arg(hi * 100, 0, 'f', 0).arg(at),
                                QStringLiteral("A rising capacity means activation or wetting (set a later Reference below the plot) or an "
@@ -977,6 +1007,7 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
             for (CycleRow &row : det.rows)
                 if (row.cycle == cur.cycle) {
                     (isCharge(cur.kind) ? row.rCharge : row.rDischarge) = rr;
+                    row.rCurrent = di, row.rFrom = d.v[a], row.rBefore = u > 1 ? d.i[rs[u - 2].b] : 0;
                     row.rDelay = std::isfinite(row.rDelay) ? std::max(row.rDelay, delay) : delay;
                 }
         }
@@ -993,14 +1024,29 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
                                    QStringLiteral("The DC resistance is read %1 s after the current starts (the first record): it includes "
                                                   "polarisation over that time, not only the ohmic part.").arg(dmed, 0, 'f', 0),
                                    QStringLiteral("For an ohmic value, record at 0.1 s or faster at the start of each step."));
-            const Line l = fitLine(rx, ry);
-            const double r0 = ry.first();
-            if (std::isfinite(l.slope) && r0 > 0 && rx.last() > rx.first()) {
-                const double growth = l.slope * (rx.last() - rx.first()) / r0;
-                if (growth > 0.2)
-                    r.findings << make(Finding::Note, QStringLiteral("The DC resistance grows by %1 % over the test.").arg(growth * 100, 0, 'f', 0),
-                                       QStringLiteral("Resistance growth limits capacity at high rates and raises the voltage hysteresis."));
+        }
+        // growth: like with like only, the same current step from the same voltage (state of charge) after the same delay
+        QVector<double> gx, gy;
+        for (int k : complete) {
+            const CycleRow &from = det.rows[k];
+            QVector<double> x, y;
+            for (int j : complete) {
+                const CycleRow &row = det.rows[j];
+                if (std::isfinite(row.rCurrent) && std::abs(row.rCurrent / from.rCurrent - 1) <= 0.15 && std::abs(row.rFrom - from.rFrom) <= 0.05 &&
+                    std::abs(row.rBefore - from.rBefore) <= 0.15 * std::abs(from.rBefore) + 1e-9 &&
+                    std::abs(row.rDelay - from.rDelay) <= 0.2 * from.rDelay + 0.1)
+                    x << row.cycle, y << (std::isfinite(row.rDischarge) ? row.rDischarge : row.rCharge);
             }
+            if (x.size() > gx.size()) gx = x, gy = y;
+        }
+        if (gx.size() >= 3) {
+            const Line l = fitLine(gx, gy);
+            const double r0 = l.slope * gx.first() + l.intercept;
+            const double growth = l.slope * (gx.last() - gx.first()) / r0;
+            if (std::isfinite(growth) && r0 > 0 && growth > 0.2)
+                r.findings << make(Finding::Note, QStringLiteral("The DC resistance grows by %1 % from cycle %2 to %3 (same currents, same voltage before the step).")
+                                                      .arg(growth * 100, 0, 'f', 0).arg(gx.first()).arg(gx.last()),
+                                   QStringLiteral("Resistance growth limits capacity at high rates and raises the voltage hysteresis."));
         }
     }
 
@@ -1256,7 +1302,10 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
         if (std::isfinite(rl)) r.values << Quantity{QStringLiteral("DC resistance, cycle %1").arg(last.cycle), QStringLiteral("Ω"), rl, 0};
     }
     if (cvShare) r.values << *cvShare;
-    if (std::isfinite(first.ce) && first.ce <= 1.05) r.values << Quantity{firstCe, QStringLiteral("%"), first.ce * 100, 0};
+    r.values << firstSaid.values;
+    if (det.first.cycle == 1 && first.cycle != 1)   // an anode whose first discharge stands in a cycle of its own
+        r.values << Quantity{QStringLiteral("First-cycle coulombic efficiency"), QStringLiteral("%"), det.first.q2 / det.first.q1 * 100, 0};
+    else if (std::isfinite(first.ce) && first.ce <= 1.05) r.values << Quantity{firstCe, QStringLiteral("%"), first.ce * 100, 0};
     if (std::isfinite(last.ee) && !(last.ce > 1.05)) r.values << Quantity{QStringLiteral("Energy efficiency, cycle %1").arg(last.cycle), QStringLiteral("%"), last.ee * 100, 0};
     if (std::isfinite(last.vCharge) && std::isfinite(last.vDischarge))
         r.values << Quantity{QStringLiteral("Voltage hysteresis, cycle %1").arg(last.cycle), QStringLiteral("V"),
@@ -1427,6 +1476,37 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
     if (std::isfinite(det.fadePerCycle) && det.fadePerCycle < 0)
         r.findings << make(Finding::Note, QStringLiteral("The capacity rises over the last cycles (activation or wetting): no "
                                                          "fade yet."));
+    // the values in the order that answers the test: long cycling, the capacity at each current (a rate test), the
+    // lithium missing at the start, then the rest. In a rate test without long cycling, and where the capacity rises far
+    // above the reference, retention and change per cycle say nothing about ageing
+    {
+        const bool rate = !det.rateLevels.isEmpty();
+        const auto rank = [&](const Quantity &q) {
+            if (q.name.startsWith(QLatin1String("Long cycling"))) return 0;
+            if (rate && q.name.startsWith(QLatin1String("Capacity ")) && q.name.contains(QLatin1String("at "))) return 1;
+            return q.name.contains(QLatin1String("ithium")) ? 2 : 3;
+        };
+        const bool noRetention = erratic || (det.rateLevels.size() > 1 && !det.longFrom);
+        r.values.erase(std::remove_if(r.values.begin(), r.values.end(), [&](const Quantity &q) {
+                           return noRetention && (q.name.startsWith(QLatin1String("Retention at")) ||
+                                                  (q.name.startsWith(QLatin1String("Capacity change per cycle")) && det.fadeTo - det.fadeFrom < 9));
+                       }), r.values.end());
+        std::stable_sort(r.values.begin(), r.values.end(), [&](const Quantity &a, const Quantity &b) { return rank(a) < rank(b); });
+    }
+    // errors: the mass shifts all capacities per gram together; the counters' error is far smaller and stands apart
+    det.massErrorAssumed = !(in.massErrorG > 0);
+    det.massErrorG = det.massG > 0 ? (det.massErrorAssumed ? kAssumedMassErrorG : in.massErrorG) : 0;
+    for (Quantity &q : r.values) {
+        if (q.unit == QLatin1String("mAh/g")) q.error = std::hypot(q.error, q.value * det.massErrorG / det.massG, q.value * kCounterError);
+        else if (q.unit == QLatin1String("mAh")) q.error = std::hypot(q.error, q.value * kCounterError);
+    }
+    if (det.massG > 0)
+        r.findings << make(Finding::Note,
+                           QStringLiteral("± on mAh/g: the mass, %1 ± %2 mg%3, gives %4 %, the same way in every capacity of this cell. The cycler's counters add about %5 % (assumed).")
+                               .arg(det.massG * 1e3, 0, 'g', 4).arg(det.massErrorG * 1e3, 0, 'g', 2)
+                               .arg(det.massErrorAssumed ? QStringLiteral(" (assumed)") : QString())
+                               .arg(det.massErrorG / det.massG * 100, 0, 'g', 2).arg(kCounterError * 100, 0, 'g', 1),
+                           det.massErrorAssumed ? QStringLiteral("Enter the error of your weighing. Ratios (efficiency, retention, share of lithium) do not depend on it.") : QString());
     if (detail) *detail = det;
     return r;
 }

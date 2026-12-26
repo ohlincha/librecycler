@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreCycler VERSION 0.8.0 LANGUAGES CXX)
+project(LibreCycler VERSION 0.8.1 LANGUAGES CXX)
 
 # LibreCycler: open software for battery cyclers.
 # Layout:  src/core    cycler files, messages and analysis, thermometer (Qt Core)
@@ -42,7 +42,7 @@ option(LIBRECYCLER_GUI "Build the graphical program" ON)
 if(LIBRECYCLER_GUI)
   find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
   file(GLOB CYCLER_SOURCES CONFIGURE_DEPENDS src/cycler/*.cpp src/cycler/*.h)
-  qt_add_executable(librecycler WIN32 MACOSX_BUNDLE ${CYCLER_SOURCES} src/app/plot.cpp src/app/plot.h src/app/sispinbox.cpp src/app/sispinbox.h src/app/theme.cpp
+  qt_add_executable(librecycler WIN32 MACOSX_BUNDLE ${CYCLER_SOURCES} src/cli/summary.cpp src/cli/summary.h src/app/plot.cpp src/app/plot.h src/app/sispinbox.cpp src/app/sispinbox.h src/app/theme.cpp
                     src/app/theme.h src/app/thermo.cpp src/app/thermo.h src/app/format.cpp src/app/format.h)
   qt_add_resources(librecycler cyclericon PREFIX "/" BASE resources FILES resources/icon.png)
   set(CYCLER_THEME resources/theme.qss resources/chevron.png
@@ -52,8 +52,8 @@ if(LIBRECYCLER_GUI)
   file(GLOB CYCLER_HELP CONFIGURE_DEPENDS src/cycler/help/*.html)
   qt_add_resources(librecycler cyclerhelp PREFIX "/help" BASE src/cycler/help FILES ${CYCLER_HELP})
   target_link_libraries(librecycler PRIVATE cycler_core Qt6::Widgets Qt6::Network)
-  add_executable(librecycler-cli src/cli/cyclerremote.cpp src/cycler/remoteclient.h)   # drives the open window
-  target_link_libraries(librecycler-cli PRIVATE Qt6::Core Qt6::Network)
+  add_executable(librecycler-cli src/cli/cyclerremote.cpp src/cli/summary.cpp src/cli/summary.h src/cycler/remoteclient.h)   # files without a window; drives the open one
+  target_link_libraries(librecycler-cli PRIVATE cycler_core Qt6::Core Qt6::Network)
   target_include_directories(librecycler-cli PRIVATE src)
   set_target_properties(librecycler PROPERTIES OUTPUT_NAME LibreCycler)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
