@@ -55,7 +55,7 @@ static CyclerData make(const Cell &c) {
         }
     return d;
 }
-static CyclerData anode() {   // cycles counted from the charge: the first discharge stands alone in cycle 1
+static CyclerData anode(double firstIn = 7e-4) {   // cycles counted from the charge: the first discharge stands alone in cycle 1
     CyclerData d;
     d.activeMassG = 0.002;
     double t = 0;
@@ -69,7 +69,7 @@ static CyclerData anode() {   // cycles counted from the charge: the first disch
         }
         t += 36001;
     };
-    half(1, false, 7e-4);
+    half(1, false, firstIn);
     for (int c = 2; c < 8; ++c) half(c, true, 5.6e-4), half(c, false, 5.65e-4);
     return d;
 }
@@ -93,6 +93,21 @@ static CyclerData rested(bool chargeFirst, const QVector<double> &iOut, const QV
                 record(c + 1, charge ? CycStep::CcCharge : CycStep::CcDischarge, 100 * j, v0 + s * 0.8, s * 1e-5, 1e-5 * 100 * j / 3600);
             t += 501;
         }
+    return d;
+}
+static CyclerData broughtDown(const CyclerData &full, double q) {   // a discharge alone in cycle 1, then the test
+    CyclerData d;
+    d.activeMassG = full.activeMassG, d.nominalAh = full.nominalAh;
+    for (int j = 0; j <= 50; ++j) {
+        const double x = j / 50.0;
+        d.cycle << 1, d.step << 1, d.stepCount << 1, d.kind << CycStep::CcDischarge, d.t << 72 * j, d.stepT << 72 * j, d.v << 3.35 - 1.35 * std::pow(x, 20);
+        d.i << -q, d.qCharge << 0, d.qDischarge << q * x, d.eCharge << 0, d.eDischarge << 3.3 * q * x;
+    }
+    for (int k = 0; k < full.size(); ++k) {
+        d.cycle << full.cycle[k] + 1, d.step << full.step[k] + 1, d.stepCount << full.stepCount[k] + 1, d.kind << full.kind[k];
+        d.t << full.t[k] + 3601, d.stepT << full.stepT[k], d.v << full.v[k], d.i << full.i[k];
+        d.qCharge << full.qCharge[k], d.qDischarge << full.qDischarge[k], d.eCharge << full.eCharge[k], d.eDischarge << full.eDischarge[k];
+    }
     return d;
 }
 static QString all(const Result &r) {
@@ -230,6 +245,31 @@ private slots:
         CyclingDetail det;
         run(rested(false, rising, same, grows, flat), &det);
         QVERIFY(std::abs(det.rows[3].rCurrent + 1e-3) < 1e-9 && std::abs(det.rows[3].rFrom - 3.9) < 1e-9 && std::abs(det.rows[3].rCharge - 10) < 1e-6);
+    }
+    void partlyChargedAtTheStart() {
+        // a cell that comes partly charged is brought down first: that discharge is not half of a first cycle
+        Cell c;
+        c.vStart = 3.35;
+        for (CellKind told : {CellKind::Auto, CellKind::FullCell, CellKind::CathodeLi})
+            for (double mass : {2.0, 20000.0}) {
+                c.massMg = mass;
+                CyclingInput in;
+                in.data = broughtDown(make(c), 0.4 * 0.17 * mass / 1e3), in.kind = told;
+                CyclingDetail det;
+                const Result r = cycling(in, &det);
+                QVERIFY(std::isnan(value(r, "First-cycle coulombic efficiency")));
+                QCOMPARE(det.first.cycle, 2);
+                QVERIFY(det.first.chargeFirst && !det.first.fromStart && std::isfinite(det.first.cvShare));
+                QVERIFY(!all(r).contains("More charge came out"));
+            }
+        // an anode that already held lithium: the first cycle is said, its efficiency is no result
+        CyclingDetail det;
+        Result r = run(anode(2e-4), &det);
+        QVERIFY(det.first.cycle == 1 && det.first.kind == CellKind::AnodeLi);
+        QVERIFY(std::isnan(value(r, "First-cycle coulombic efficiency")) && all(r).contains("Do not report this efficiency"));
+        CyclingInput in;
+        in.data = anode(), in.kind = CellKind::AnodeLi;
+        QVERIFY(std::abs(value(cycling(in), "First-cycle coulombic efficiency") - 80) < 0.1);
     }
 };
 QTEST_MAIN(TestComparison)

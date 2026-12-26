@@ -59,15 +59,6 @@ FirstCycle firstCycle(const CyclerData &d, const CyclingDetail &det, CellKind to
     f.q1 = row->chargeFirst ? row->qCharge : row->qDischarge;
     f.q2 = row->chargeFirst ? row->qDischarge : row->qCharge;
     f.cvShare = row->cvShare;
-    // a cycler that counts cycles from the charge puts the first discharge of an anode in a cycle of its own: the first
-    // cycle is that discharge and the charge after it
-    const bool split = row != &det.rows.first() && row == &det.rows.first() + 1 && row->chargeFirst && det.rows.first().cycle == 1 &&
-                       det.rows.first().qCharge <= 0 && det.rows.first().qDischarge > 0.1 * row->qCharge;
-    if (split) {
-        f.cycle = 1, f.fromStart = true, f.chargeFirst = false;
-        f.q1 = det.rows.first().qDischarge, f.q2 = row->qCharge;
-        f.cvShare = kNaN;
-    }
     // the window over the whole test, and the voltage at which the cell first carries current
     double lo = 1e9, hi = -1e9;
     bool begun = false;
@@ -77,10 +68,22 @@ FirstCycle firstCycle(const CyclerData &d, const CyclingDetail &det, CellKind to
         lo = std::min(lo, d.v[k]), hi = std::max(hi, d.v[k]);
     }
     f.vLow = lo, f.vHigh = hi;
+    const bool anodeWindow = hi <= 3.3 || (lo < 0.5 && hi <= 3.6);
+    // a cycler that counts cycles from the charge puts the first discharge of an anode in a cycle of its own: the first
+    // cycle is that discharge and the charge after it
+    // (a cathode or a full cell that comes partly charged is brought down first: that is no first cycle)
+    const bool anode = told == CellKind::AnodeLi || (told == CellKind::Auto && f.vStart > lo + 0.1 && anodeWindow);
+    const bool split = anode && row != &det.rows.first() && row == &det.rows.first() + 1 && row->chargeFirst && det.rows.first().cycle == 1 &&
+                       det.rows.first().qCharge <= 0 && det.rows.first().qDischarge > 0.1 * row->qCharge;
+    if (split) {
+        f.cycle = 1, f.fromStart = true, f.chargeFirst = false;
+        f.q1 = det.rows.first().qDischarge, f.q2 = row->qCharge;
+        f.cvShare = kNaN;
+    }
     f.told = told != CellKind::Auto;
     f.kind = told;
     if (!f.told) {
-        if (!f.chargeFirst && f.vStart > lo + 0.1 && (hi <= 3.3 || (lo < 0.5 && hi <= 3.6))) f.kind = CellKind::AnodeLi;
+        if (!f.chargeFirst && f.vStart > lo + 0.1 && anodeWindow) f.kind = CellKind::AnodeLi;
         else if (f.chargeFirst && hi > 3.0 && f.vStart < 1.5) f.kind = CellKind::FullCell;   // both electrodes empty: near 0 V
         // a formed full cell looks the same: only a coin cell's small capacity with a cathode's start voltage decides
         else if (hi >= 3.3 && lo >= 1.2 && f.vStart >= 1.5 && std::max(f.q1, f.q2) < 0.02) f.kind = CellKind::CathodeLi;

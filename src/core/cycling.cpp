@@ -1304,9 +1304,9 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
     }
     if (cvShare) r.values << *cvShare;
     r.values << firstSaid.values;
-    if (det.first.cycle == 1 && first.cycle != 1)   // an anode whose first discharge stands in a cycle of its own
-        r.values << Quantity{QStringLiteral("First-cycle coulombic efficiency"), QStringLiteral("%"), det.first.q2 / det.first.q1 * 100, 0};
-    else if (std::isfinite(first.ce) && first.ce <= 1.05) r.values << Quantity{firstCe, QStringLiteral("%"), first.ce * 100, 0};
+    if (det.first.cycle == 1 && first.cycle != 1) {   // an anode whose first discharge stands in a cycle of its own
+        if (!det.first.dead && det.first.q2 <= 1.05 * det.first.q1) r.values << Quantity{QStringLiteral("First-cycle coulombic efficiency"), QStringLiteral("%"), det.first.q2 / det.first.q1 * 100, 0};
+    } else if (std::isfinite(first.ce) && first.ce <= 1.05) r.values << Quantity{firstCe, QStringLiteral("%"), first.ce * 100, 0};
     if (std::isfinite(last.ee) && !(last.ce > 1.05)) r.values << Quantity{QStringLiteral("Energy efficiency, cycle %1").arg(last.cycle), QStringLiteral("%"), last.ee * 100, 0};
     if (std::isfinite(last.vCharge) && std::isfinite(last.vDischarge))
         r.values << Quantity{QStringLiteral("Voltage hysteresis, cycle %1").arg(last.cycle), QStringLiteral("V"),
