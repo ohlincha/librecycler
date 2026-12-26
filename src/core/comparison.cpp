@@ -129,9 +129,16 @@ Comparison compareCells(const QVector<CompareCell> &cells, const QString &refere
     add(charge ? QStringLiteral("First discharge") : QStringLiteral("Second half cycle"), unit, [&](const CompareCell &x) { return x.det.first.q2 * scale(x); });
     add(charge ? QStringLiteral("First charge / first discharge") : QStringLiteral("First efficiency"), pc,
         [&](const CompareCell &x) { return charge ? x.det.first.q1 / x.det.first.q2 * 100 : x.det.first.q2 / x.det.first.q1 * 100; });
-    add(QStringLiteral("Lithium not in it at the start"), unit, [&](const CompareCell &x) {
-        return x.det.first.kind == CellKind::CathodeLi && x.det.first.fromStart && x.det.first.chargeFirst && std::isfinite(x.det.first.missing) ? x.det.first.missing * scale(x) : kNaN; });
-    add(QStringLiteral("First charge, share at constant voltage"), pc, [](const CompareCell &x) { return x.det.first.cvShare * 100; });
+    // none missing is 0, not unknown; a row only where some cell misses some
+    const auto anyCell = [&](auto f) { return std::any_of(cells.cbegin(), cells.cend(), [&](const auto &x) { return x.det.first.cycle && !x.det.first.dead && std::isfinite(f(x.det.first)); }); };
+    if (anyCell([](const FirstCycle &f) { return f.missing; }))
+        add(QStringLiteral("Lithium not in it at the start"), unit, [&](const CompareCell &x) {
+            const FirstCycle &f = x.det.first;
+            return f.kind == CellKind::CathodeLi && f.fromStart && f.chargeFirst ? std::max(0.0, f.q2 - f.q1) * scale(x) : kNaN; });
+    if (anyCell([](const FirstCycle &f) { return f.cvShare; }))
+        add(QStringLiteral("First charge, share at constant voltage"), pc, [](const CompareCell &x) {
+            const FirstCycle &f = x.det.first;
+            return std::isfinite(f.cvShare) ? f.cvShare * 100 : f.chargeFirst ? 0 : kNaN; });
     add(QStringLiteral("First discharge, share below the plateau"), pc, [](const CompareCell &x) { return x.det.first.belowPlateau * 100; });
 
     for (CompareRow &row : c.rows) {

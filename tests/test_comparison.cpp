@@ -309,6 +309,37 @@ private slots:
         QCOMPARE(twinGroups({"A 2 mg-1", "A 3 mg-2"}), QStringList(2, "A"));
         QCOMPARE(twinGroups({"A-1 26-12-01", "A-2 2026-12-05", "A-3 05-12-2026", "A-4 5.12.26"}), QStringList(4, "A"));
     }
+    void noLithiumMissingIsZero() {
+        // (capacity at first charge, first discharge, share at constant voltage)
+        const auto missing = [](const QVector<QPair<QString, Cell>> &made, const char *name) {
+            QVector<CompareCell> cells;
+            for (const auto &m : made) {
+                CompareCell c;
+                CyclingInput in;
+                in.data = make(m.second);
+                cycling(in, &c.det);
+                c.name = m.first, c.group = m.first.left(1), c.massG = c.det.massG, c.nominalAh = in.data.nominalAh;
+                cells << c;
+            }
+            for (const CompareRow &r : compareCells(cells).rows) if (r.name.startsWith(QLatin1String(name))) return r;
+            return CompareRow();
+        };
+        const char *lithium = "Lithium not in it";
+        const Cell a1{2, 110, 150, 0.05, 140}, a2{2, 111, 150, 0.05, 140}, b1{2, 145, 150, 0.05, 140}, b2{2, 140, 150, 0.05, 141};
+        CompareRow r = missing({{"A1", a1}, {"A2", a2}, {"B1", b1}, {"B2", b1}}, lithium);
+        QVERIFY(r.groups.size() == 2 && r.groups[1].n == 2 && r.groups[1].mean == 0);
+        QVERIFY(std::abs(r.differences[0].value + 29.5) < 0.01 && r.differences[0].verdict.startsWith("beyond"));
+        r = missing({{"A1", a1}, {"A2", a2}, {"B1", b1}, {"B2", b2}, {"B3", {2, 137, 150, 0.05, 140}}}, lithium);   // 0, 1 and 3 mAh/g
+        QVERIFY(r.groups[1].n == 3 && std::abs(r.groups[1].mean - 4.0 / 3) < 0.01);
+        QVERIFY(missing({{"A1", b1}, {"B1", b2}}, lithium).name.isEmpty());   // nothing missing in any: no row
+        Cell other = b1;   // not a cathode, or almost dead: not known, not zero
+        other.vStart = 0.2;
+        QCOMPARE(missing({{"A1", a1}, {"B1", other}}, lithium).groups[1].n, 0);
+        QCOMPARE(missing({{"A1", a1}, {"B1", {2, 1, 140, 0.05, 3}}}, lithium).groups[1].n, 0);
+        // a first charge that ends without its constant-voltage part: 0 % of it, not unknown
+        r = missing({{"A1", {2, 150, 140, 0.2}}, {"B1", {2, 150, 140, 0}}}, "First charge, share");
+        QVERIFY(r.groups.size() == 2 && r.groups[1].n == 1 && r.groups[1].mean == 0);
+    }
 };
 QTEST_MAIN(TestComparison)
 #include "test_comparison.moc"
