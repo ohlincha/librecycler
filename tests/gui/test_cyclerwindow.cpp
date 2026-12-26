@@ -37,6 +37,7 @@
 #include <QTreeWidget>
 #include <QMessageBox>
 #include <QTimer>
+#include "cycler/compareview.h"
 #include <QtTest>
 #include "coloursof.h"
 #include "app/theme.h"
@@ -839,6 +840,36 @@ private slots:
         }
     }
 
+    void comparisonShowsWholeRows() {
+        QVector<CompareCell> cells;
+        for (int k = 0; k < 14; ++k) {
+            CompareCell c;
+            c.name = QStringLiteral("Electrolyte %1-%2").arg(QChar('A' + k / 7)).arg(k % 7 + 1), c.massG = 0.002, c.nominalAh = 3.4e-4;
+            for (int r = 0; r < 10; ++r) {
+                CyclingDetail::RateLevel l;
+                l.i = 3e-5 * std::pow(1.5, r), l.mean = 3e-4 - 1e-5 * r;
+                c.det.rateLevels << l;
+            }
+            cells << c;
+        }
+        CompareView v;
+        v.setCells(cells);
+        v.show();
+        QVERIFY2(v.minimumSizeHint().height() < 480, qPrintable(QString::number(v.minimumSizeHint().height())));
+        bool scrolled = false, all = false;
+        for (int height = v.minimumSizeHint().height(); height < 1000; height += 7) {
+            v.resize(1050, height);
+            QCoreApplication::processEvents();
+            for (QTableWidget *t : v.findChildren<QTableWidget *>()) {
+                const int row = t->rowHeight(0), room = t->viewport()->height();
+                QVERIFY2(room % row == 0 && room >= row, qPrintable(QStringLiteral("window %1, %4 columns: %2 pixels for rows of %3").arg(height).arg(room).arg(row).arg(t->columnCount())));
+                const bool fits = room >= row * t->rowCount();
+                QCOMPARE(t->verticalScrollBar()->isVisible(), !fits);
+                (fits ? all : scrolled) = true;
+            }
+        }
+        QVERIFY(scrolled && all);
+    }
     void screenshots() {
         const QString dir = qEnvironmentVariable("LIBRECYCLER_SHOTS");
         if (dir.isEmpty()) QSKIP("LIBRECYCLER_SHOTS not set");

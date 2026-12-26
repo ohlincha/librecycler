@@ -9,9 +9,13 @@
 - **Compare open tests** (File): twins in groups, capacity at each current, differences against the scatter of the twins, plot, export.
 - A rate test begins with the capacity at each current; retention is left out where it says nothing about ageing.
 - The growth of the DC resistance compares the same current from the same voltage only; it mixed rates before.
+  With a rest before both halves of the cycle, only the direction whose resistance is shown decides.
+- A cell that comes partly charged and is discharged first gets no first efficiency from that discharge (it could be far above 100 %).
+- Twins are grouped by the cell's number only: C-rates (C/10, 2C), temperatures, cycles and compositions in a name keep cells apart.
+- Compared cathodes without missing lithium count as 0 mAh/g; they were left out.
 - Weighing error: entered or assumed (0.1 mg), carried into every mAh/g. No "± 0".
 - Share of the first charge at constant voltage and of the first discharge below the plateau.
-- Said once: voltage window in the name against the test, the same mass in several cells, an empty file, a file exported while the test ran.
+- Said once: voltage window in the name (2.5-4.2 V or 4.2-2.5V, also after a cell's number) against the test, the same mass in several cells, an empty file, a file exported while the test ran.
 - Command line without a window: `librecycler-cli --summary FILE... [--compare] [--json]`. `LibreCycler --help` prints and returns.
   New commands for the open window: `compare`, `texts`, `picture FILE WIDTHxHEIGHT`, `set masserror`, `set cell`.
 

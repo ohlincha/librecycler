@@ -42,7 +42,7 @@ CompareView::CompareView(QWidget *parent) : QWidget(parent) {
     list_->setTextElideMode(Qt::ElideLeft);   // twins differ at the end of their names
     list_->setWordWrap(false), table_->setWordWrap(false);
     auto *right = new QVBoxLayout;
-    right->addWidget(list_, 1000), right->addStretch(1);
+    right->setSpacing(0), right->addWidget(list_, 1), right->addStretch(0);
     top->addLayout(right, 1);
     all->addLayout(top, 1);
     all->addWidget(table_, 1000);   // as high as fitTables() allows; the plot has the rest
@@ -77,7 +77,7 @@ void CompareView::fitTables() {
     };
     layout()->activate();
     const int room = table_->geometry().bottom() + 1 - plot_->geometry().top() - layout()->spacing();
-    whole(table_, room - 180);
+    whole(table_, room - std::max({180, plot_->minimumHeight(), plot_->minimumSizeHint().height()}));
     layout()->activate();
     whole(list_, plot_->height());
     layout()->activate();
