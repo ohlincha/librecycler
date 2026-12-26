@@ -53,8 +53,8 @@ More: [AGENTS.md](AGENTS.md).
 
 ## Tried and not yet
 
-Tried: files of BTS, and following BTS live on one system with an earlier version. Version 0.8.0 itself has not been installed anywhere
-yet. Not possible: other makes, starting or stopping tests (LibreCycler never sends anything to the cycler).
+Tried: files of BTS, and following BTS live on one system with an earlier version. Version 0.8.0 was
+tried on Windows 11 with the simulator, not yet beside BTS. Not possible: other makes, starting or stopping tests (LibreCycler never sends anything to the cycler).
 
 ## Build
 
