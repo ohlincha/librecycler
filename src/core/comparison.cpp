@@ -1,6 +1,7 @@
 #include "core/comparison.h"
 
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 
@@ -17,19 +18,36 @@ QString digits(double x, const QString &unit) {
 }  // namespace
 
 QStringList twinGroups(const QStringList &names) {
-    static const QRegularExpression drop(QStringLiteral("\\b(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[-./ ]\\d{1,2}[-./ ](?:20)?\\d{2})\\b|\\b\\d{1,2}[- ]?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[- ]?\\d{2,4}\\b|\\b\\d+(?:[.,]\\d+)?\\s*mg\\b"),
+    static const QRegularExpression drop(QStringLiteral("\\b(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|(?:[0-2]?\\d|3[01])[-./ ](?:[0-2]?\\d|3[01])[-./ ](?:20\\d{2}|[1-3]\\d)|[1-3]\\d[-./ ][01]?\\d[-./ ](?:[0-2]?\\d|3[01]))\\b|\\b\\d{1,2}[- ]?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[- ]?\\d{2,4}\\b|\\b\\d+(?:[.,]\\d+)?\\s*mg\\b"),
                                          QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression tail(QStringLiteral("^(.*\\S)\\s*(?:[-_#/ ]|\\()\\s*#?(\\d{1,2})\\)?$"));
-    static const QRegularExpression number(QStringLiteral("(?<![\\d.,])\\d{1,2}(?![\\d.,%])"));
+    static const QRegularExpression tail(QStringLiteral("^(.*\\S)\\s*(?:\\(\\s*#?(\\d{1,2})\\)|[-_#/ ]\\s*#?(\\d{1,2}))$"));
+    // a cell's number, not a condition of the test: "25C", "25 °C", "50 cycles", "1 M"
+    static const QRegularExpression number(QStringLiteral("(?<![\\d.,])\\d{1,2}(?![\\d.,%A-Za-z°µ]|[ _](?:[°µ%]|(?:C|K|M|mM|deg|degC|V|mV|mA|cycles?|cyc|h|min|days?|wt|vol|mol|bar|MPa|um|nm|mm|uL|mL|ppm)(?![A-Za-z])))"));
+    // "C/10", also "C-10" as file names must write it. "C-1", "C-2" may be cells of a group called C: rates jump, and no
+    // group A or B stands beside them
+    static const QRegularExpression perHour(QStringLiteral("(?<![A-Za-z0-9])C([-_/ ]*)$"));
     static const QRegularExpression edge(QStringLiteral("[-_, ]+$"));
     QStringList clean, out;
     for (QString n : names) {
         n.replace(drop, QString());
         clean << n.simplified().remove(edge);
     }
+    const auto isRate = [&](const QString &before) {
+        const auto m = perHour.match(before);
+        if (!m.hasMatch()) return false;
+        if (m.captured(1).contains(QLatin1Char('/'))) return true;
+        const QString stem = before.left(m.capturedStart());
+        QSet<int> numbers;
+        for (const QString &n : clean) {
+            static const QRegularExpression letter(QStringLiteral("^[A-BD-Z](?![A-Za-z])")), leading(QStringLiteral("^\\d{1,2}(?!\\d)"));
+            if (n.startsWith(stem) && letter.match(n.mid(stem.size())).hasMatch()) return false;
+            if (n.startsWith(before) && leading.match(n.mid(before.size())).hasMatch()) numbers << leading.match(n.mid(before.size())).captured().toInt();
+        }
+        return std::any_of(numbers.cbegin(), numbers.cend(), [&](int x) { return x >= 5 && !numbers.contains(x - 1); });
+    };
     for (const QString &n : clean) {
         const auto m = tail.match(n);
-        out << (m.hasMatch() ? m.captured(1).remove(edge) : n);
+        out << (m.hasMatch() && !isRate(n.left(std::max(m.capturedStart(2), m.capturedStart(3)))) ? m.captured(1).remove(edge) : n);
     }
     // a number inside the name ("Cell 1 slow", "Cell 2 slow"): only where the names without it are alone otherwise
     for (int k = 0; k < clean.size(); ++k) {
@@ -38,6 +56,9 @@ QStringList twinGroups(const QStringList &names) {
         while (it.hasNext()) {
             const auto m = it.next();
             const QString before = clean[k].left(m.capturedStart()), after = clean[k].mid(m.capturedEnd());
+            static const QRegularExpression ratio(QStringLiteral("^[^()]*[-:/][^()]*\\)"));   // "(7-2-1)": a composition
+            const auto open = before.lastIndexOf(QLatin1Char('('));
+            if (isRate(before) || (open > before.lastIndexOf(QLatin1Char(')')) && ratio.match(clean[k].mid(open + 1)).hasMatch())) continue;
             const QString key = (before + after).simplified();
             QVector<int> same;
             for (int j = 0; j < clean.size(); ++j)

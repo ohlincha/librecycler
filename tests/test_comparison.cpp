@@ -290,6 +290,25 @@ private slots:
         QCOMPARE(said("Anode 1.5-0,01V"), QString::fromUtf8("0,01–1.5 V"));
         QCOMPARE(said("A 3-4.4V 0.1C"), QString::fromUtf8("3–4.4 V"));
     }
+    void groupsKeepConditionsApart() {
+        const auto apart = [](const QStringList &n) { const QStringList g = twinGroups(n); return QSet<QString>(g.cbegin(), g.cend()).size() == n.size(); };
+        for (const QStringList &n : {QStringList{"Mix C/10", "Mix C/2"}, {"Mix C/2", "Mix C/3"}, {"Mix C-10", "Mix C-2"}, {"Mix C10", "Mix C2"}, {"Mix C/10 A", "Mix C/2 A"}, {"Mix 0.1C", "Mix 0.2C"},
+                                     {"Mix 1C", "Mix 2C"}, {"Mix 1 C", "Mix 2 C"}, {"Mix 25C", "Mix 45C"}, {"Mix 25 °C", "Mix 45 °C"}, {"Mix 25°C A", "Mix 45°C A"}, {"Mix 25_degC", "Mix 45_degC"},
+                                     {"Mix 50 cycles", "Mix 80 cycles"}, {"Mix 1 M", "Mix 2 M"}, {"Mix 3 wt% A", "Mix 5 wt% A"}, {"Mix 4V", "Mix 3V"},
+                                     {"Mix (7-2-1)", "Mix (7-1-2)"}, {"Mix (7-2-1)", "Mix (7-2-0)"}, {"Mix (80-10-10)-1", "Mix (70-20-10)-1"}})
+            QVERIFY2(apart(n), qPrintable(n.join(" | ") + " -> " + twinGroups(n).join(" | ")));
+        QCOMPARE(twinGroups({"Mix (7-2-1)"}), QStringList({"Mix (7-2-1)"}));
+        QCOMPARE(twinGroups({"Mix C/10-1", "Mix C/10-2", "Mix C/2-1"}), QStringList({"Mix C/10", "Mix C/10", "Mix C/2"}));
+        QCOMPARE(twinGroups({"Mix 25C-1", "Mix 25C-2", "Mix 45C 1"}), QStringList({"Mix 25C", "Mix 25C", "Mix 45C"}));
+        QCOMPARE(twinGroups({"Mix 1 0.1C", "Mix 2 0.1C"}), QStringList({"Mix 0.1C", "Mix 0.1C"}));
+        // still twins: a cell's number, also after a group called C, with masses and dates
+        QCOMPARE(twinGroups({"Electrolyte C-1", "Electrolyte C-2", "Electrolyte C-3"}), QStringList(3, "Electrolyte C"));
+        QCOMPARE(twinGroups({"Electrolyte B-1", "Electrolyte C-1", "Electrolyte C-5"}), QStringList({"Electrolyte B", "Electrolyte C", "Electrolyte C"}));
+        QCOMPARE(twinGroups({"A/1", "A/2"}), QStringList(2, "A"));
+        QCOMPARE(twinGroups({"A (1)", "A (2)"}), QStringList(2, "A"));
+        QCOMPARE(twinGroups({"A 2 mg-1", "A 3 mg-2"}), QStringList(2, "A"));
+        QCOMPARE(twinGroups({"A-1 26-12-01", "A-2 2026-12-05", "A-3 05-12-2026", "A-4 5.12.26"}), QStringList(4, "A"));
+    }
 };
 QTEST_MAIN(TestComparison)
 #include "test_comparison.moc"
