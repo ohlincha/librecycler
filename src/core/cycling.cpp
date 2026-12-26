@@ -1007,8 +1007,9 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
             for (CycleRow &row : det.rows)
                 if (row.cycle == cur.cycle) {
                     (isCharge(cur.kind) ? row.rCharge : row.rDischarge) = rr;
-                    row.rCurrent = di, row.rFrom = d.v[a], row.rBefore = u > 1 ? d.i[rs[u - 2].b] : 0;
-                    row.rDelay = std::isfinite(row.rDelay) ? std::max(row.rDelay, delay) : delay;
+                    // the conditions belong to the resistance that is used: the discharge's where there is one
+                    if (isCharge(cur.kind) && std::isfinite(row.rDischarge)) continue;
+                    row.rCurrent = di, row.rFrom = d.v[a], row.rBefore = u > 1 ? d.i[rs[u - 2].b] : 0, row.rDelay = delay;
                 }
         }
         QVector<double> rx, ry, delays;

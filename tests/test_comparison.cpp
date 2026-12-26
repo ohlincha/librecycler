@@ -73,6 +73,28 @@ static CyclerData anode() {   // cycles counted from the charge: the first disch
     for (int c = 2; c < 8; ++c) half(c, true, 5.6e-4), half(c, false, 5.65e-4);
     return d;
 }
+// a rest before each charge and each discharge; the resistance of each in every cycle, ohm
+static CyclerData rested(bool chargeFirst, const QVector<double> &iOut, const QVector<double> &iIn, const QVector<double> &rOut, const QVector<double> &rIn) {
+    CyclerData d;
+    double t = 0;
+    int step = 0;
+    const auto record = [&](int cyc, CycStep k, double st, double v, double i, double q) {
+        d.cycle << cyc, d.step << step, d.stepCount << step, d.kind << k, d.t << t + st, d.stepT << st, d.v << v, d.i << i;
+        d.qCharge << (isCharge(k) ? q : 0), d.qDischarge << (isDischarge(k) ? q : 0), d.eCharge << 0, d.eDischarge << 0;
+    };
+    for (int c = 0; c < iOut.size(); ++c)
+        for (bool charge : {chargeFirst, !chargeFirst}) {
+            const double v0 = charge ? 3.1 : 3.9, i = charge ? iIn[c] : iOut[c], r = charge ? rIn[c] : rOut[c], s = charge ? 1 : -1;
+            ++step, record(c + 1, CycStep::Rest, 0, v0, 0, 0), record(c + 1, CycStep::Rest, 600, v0, 0, 0), t += 600, ++step;
+            for (int j = 0; j <= 40; ++j)
+                record(c + 1, charge ? CycStep::CcCharge : CycStep::CcDischarge, 1e-3 / i * 90 * j, v0 + s * (i * r + 0.02 * j), s * i, 1e-3 * j / 40);
+            t += 1e-3 / i * 3600 + 1, ++step;
+            for (int j = 0; j <= 5; ++j)   // the rest of it slowly: the current before every rest is the same
+                record(c + 1, charge ? CycStep::CcCharge : CycStep::CcDischarge, 100 * j, v0 + s * 0.8, s * 1e-5, 1e-5 * 100 * j / 3600);
+            t += 501;
+        }
+    return d;
+}
 static QString all(const Result &r) {
     QString s;
     for (const Finding &f : r.findings) s += f.text + QLatin1Char(' ') + f.advice + QLatin1Char('\n');
@@ -196,6 +218,18 @@ private slots:
         QCOMPARE(comparisonCsv(c, cells).count('\n'), c.rows.size() + 1);
         cells.removeAt(3), cells.removeAt(1), cells.removeAt(3);   // one cell in each group
         QVERIFY(compareCells(cells).rows[0].differences[0].verdict.startsWith("no twins"));
+    }
+    void resistanceOfOneDirection() {
+        // a rate test that starts with the discharge, the charge always the same: every discharge at a current of its own
+        const QVector<double> rising{1e-4, 2e-4, 5e-4, 1e-3, 2e-3}, same(5, 2e-4), flat(5, 10), grows{10, 12, 14, 16, 18};
+        QVERIFY(!all(run(rested(false, rising, same, grows, flat))).contains("resistance grows"));
+        QVERIFY(!all(run(rested(true, rising, same, grows, flat))).contains("resistance grows"));
+        // the discharge always the same, the charge not: the growth is real
+        QVERIFY(all(run(rested(true, same, rising, grows, flat))).contains("resistance grows by 80 % from cycle 1 to 5"));
+        QVERIFY(all(run(rested(false, same, rising, grows, flat))).contains("resistance grows by 50 % from cycle 2 to 5"));   // no current before the first
+        CyclingDetail det;
+        run(rested(false, rising, same, grows, flat), &det);
+        QVERIFY(std::abs(det.rows[3].rCurrent + 1e-3) < 1e-9 && std::abs(det.rows[3].rFrom - 3.9) < 1e-9 && std::abs(det.rows[3].rCharge - 10) < 1e-6);
     }
 };
 QTEST_MAIN(TestComparison)
