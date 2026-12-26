@@ -419,17 +419,29 @@ Result cycling(const CyclingInput &in, CyclingDetail *detail) {
     }
     const QVector<Run> rs = runs(d);
     {   // the voltage window in the name against the one run
-        static const QRegularExpression win(QStringLiteral("(\\d(?:[.,]\\d+)?)\\s*V?\\s*(?:-|–|to)\\s*(\\d(?:[.,]\\d+)?)\\s*V\\b"), QRegularExpression::CaseInsensitiveOption);
+        // (not the number of a cell or a rate before the window: "Cell 1-2.5V-4.2V", "C/5-4.2V")
+        static const QRegularExpression win(QStringLiteral("(?<![A-Za-z0-9.,#/])((?<!cell[ _-])\\d|\\d[.,]\\d+)\\s*(V?)[\\s_]*(?:-|–|to)[\\s_]*(\\d(?:[.,]\\d+)?)\\s*V(?![A-Za-z0-9])"
+                                                           "(?![\\s_]*(?:-|–|to)[\\s_]*\\d(?:[.,]\\d+)?\\s*V(?![A-Za-z0-9]))"), QRegularExpression::CaseInsensitiveOption);
+        const auto volts = [](QString s) { return s.replace(QLatin1Char(','), QLatin1Char('.')).toDouble(); };
         double top = 0;
         for (int k = 0; k < n; ++k)
             if (isCharge(d.kind[k])) top = std::max(top, d.v[k]);
         for (const QString &text : {d.remarks, d.barcode, QFileInfo(d.path).completeBaseName()}) {
-            const auto m = win.match(text);
-            if (!m.hasMatch() || !(top > 0)) continue;
-            const double said = m.captured(2).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
+            QString from, to;   // the widest window named; written upwards or downwards
+            for (auto it = win.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                QString a = m.captured(1), b = m.captured(3);
+                if (volts(a) > volts(b)) {
+                    if (a.size() == 1 && m.captured(2).isEmpty()) continue;   // "5-4.2V": a number, then one voltage
+                    std::swap(a, b);
+                }
+                if (to.isEmpty() || volts(b) > volts(to)) from = a, to = b;
+            }
+            if (to.isEmpty() || !(top > 0)) continue;
+            const double said = volts(to);
             if (std::abs(top - said) <= 0.05) continue;
             r.findings << make(top > said ? Finding::Warning : Finding::Note,
-                               QStringLiteral("The name says %1–%2 V, the cell was charged to %3 V.").arg(m.captured(1), m.captured(2)).arg(top, 0, 'f', 2),
+                               QStringLiteral("The name says %1–%2 V, the cell was charged to %3 V.").arg(from, to).arg(top, 0, 'f', 2),
                                QStringLiteral("Check which is meant before comparing this cell with others."));
             break;
         }

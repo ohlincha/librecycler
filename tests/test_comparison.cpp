@@ -271,6 +271,25 @@ private slots:
         in.data = anode(), in.kind = CellKind::AnodeLi;
         QVERIFY(std::abs(value(cycling(in), "First-cycle coulombic efficiency") - 80) < 0.1);
     }
+    void windowInTheName() {
+        CyclerData d = make({2, 150, 140, 0.05, 140, 0.93, 3.2, 4.2});
+        const auto said = [&](const char *name) {
+            d.path = QString::fromUtf8(name) + QStringLiteral(".csv");
+            for (const Finding &f : run(d).findings) if (f.text.startsWith("The name says")) return f.text.section(", the cell", 0, 0).mid(14);
+            return QString();
+        };
+        // as run, however it is written
+        for (const char *n : {"Mix_4.2-2.0V", "Mix 4.2V-2.0V", "Cell1-2.0V-4.2V", "Cell 1-2.0V-4.2V", "Cell_1-2.0V_to_4.2V", "Mix1-2.0-4.2V_A", "A 2-4.2 V", "A 2.0V-4.2V-1",
+                              "A 4.2V-2.0V-4.2V", "A 3.0-4.1V then 3.0-4.2V", "Cell 5-4.2V", "A#5-4.2V", "A C/5-4.2V", "A 0.1C-4.2V", "Mix (7-2-1) 4.2V", "Mix 7-2-1 4.2V", "A 25 °C-4.2V",
+                              "A 2 mg-4.2V", "A 50 cycles-4.2V", "A 01-02-26-4.2V", "A 2026-12-05-4.2V", "A 5-50 mV"})
+            QVERIFY2(said(n).isEmpty(), qPrintable(QString::fromUtf8(n) + " -> " + said(n)));
+        // not as run
+        QCOMPARE(said("Mix_4.4-3.0V"), QString::fromUtf8("3.0–4.4 V"));
+        QCOMPARE(said("Cell1-3.0V-4.4V"), QString::fromUtf8("3.0–4.4 V"));
+        QCOMPARE(said("Cell 1-3.0V_to_4.4V_A"), QString::fromUtf8("3.0–4.4 V"));
+        QCOMPARE(said("Anode 1.5-0,01V"), QString::fromUtf8("0,01–1.5 V"));
+        QCOMPARE(said("A 3-4.4V 0.1C"), QString::fromUtf8("3–4.4 V"));
+    }
 };
 QTEST_MAIN(TestComparison)
 #include "test_comparison.moc"
