@@ -653,6 +653,10 @@ void RunView::updateTree(const QVector<CycleSteps> &rows) {
                            c.dischargeAh != 0 ? fixed(c.dischargeAh * scale, 1) : QStringLiteral("—"),
                            fixed(c.ce * 100, 1), c.chargeTime > 0 ? elapsed(c.chargeTime) : QStringLiteral("—"), c.dischargeTime > 0 ? elapsed(c.dischargeTime) : QStringLiteral("—"),
                            meanVoltages(c.cycle).first, meanVoltages(c.cycle).second});
+        if (c.open) {                                            // "128, unfinished" is shown in full with every font
+            const int wide = tree_->sizeHintForIndex(tree_->indexFromItem(cycle)).width() + tree_->indentation() + 2;
+            if (wide > tree_->columnWidth(0)) tree_->setColumnWidth(0, wide);
+        }
         cycle->setForeground(0, c.open ? QBrush(Theme::current().warn) : QBrush());
         cycle->setToolTip(0, c.open ? QStringLiteral("Unfinished cycle: left out of the efficiency.") : QString());
 
