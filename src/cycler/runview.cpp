@@ -428,7 +428,7 @@ RunView::RunView(const QString &name, bool live, QWidget *parent) : QWidget(pare
     layout->addLayout(summary);
 
     auto *result = new QSplitter(this);
-    result->setMinimumHeight(170);
+    result->setMinimumHeight(156);
     values_ = new QTableWidget(0, 2, result);
     values_->setHorizontalHeaderLabels({QStringLiteral("Quantity"), QStringLiteral("Value")});
     values_->verticalHeader()->hide();
