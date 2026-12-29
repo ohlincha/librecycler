@@ -9,13 +9,18 @@
 #include <QLocalSocket>
 #include <cstdio>
 
-inline QString cyclerSocketName() {
-    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", QStringLiteral("user")));
-    return qEnvironmentVariable("LIBRECYCLER_REMOTE", QStringLiteral("librecycler-") + user);
+#include "cycler/remotename.h"
+
+// the full server name (remotename.h), the same for the window and its clients; empty (and why) if there is no private place
+inline QString cyclerSocketName(QString *error = nullptr, bool create = false) {
+    return remoteSocketName(QStringLiteral("LibreCycler"), error, create);
 }
 inline int cyclerRemote(const QStringList &args) {
+    QString why;
+    const QString name = cyclerSocketName(&why);
+    if (name.isEmpty()) { std::fprintf(stderr, "No LibreCycler window is open (%s).\n", qPrintable(why)); return 2; }
     QLocalSocket s;
-    s.connectToServer(cyclerSocketName());
+    s.connectToServer(name);
     if (!s.waitForConnected(3000)) { std::fprintf(stderr, "No LibreCycler window is open.\n"); return 2; }
     const QJsonObject q{{QStringLiteral("cmd"), args.value(0, QStringLiteral("help"))}, {QStringLiteral("args"), QJsonArray::fromStringList(args.mid(1))},
                         {QStringLiteral("cwd"), QDir::currentPath()}};

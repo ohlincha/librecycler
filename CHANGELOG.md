@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Commands from outside (librecycler-cli): on Linux and macOS the socket is in a folder only this user can open; on Windows a second
+  window is refused while the first answers. A socket left by a crash is cleared only when it is certainly dead.
+- `quit` no longer ends a run that was started after it was asked for.
+
 ## 0.8.1
 
 - The first cycle is read for the kind of cell (cathode or anode against lithium, full cell): from the voltages, or chosen beside the verdict.

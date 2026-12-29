@@ -259,8 +259,15 @@ CyclerRemote::CyclerRemote(CyclerWindow *w) : QObject(w), w_(w) {
     add("quit", "[--yes]", "Closes the program; --yes: also while it follows BTS or a run goes on", "quit", [this](const QStringList &a) {
         const bool yes = a.contains(u("--yes"));
         if (!yes && !busy().isEmpty()) return no(w_->liveRunning() ? u("Stop following BTS and quit?") : u("Stop the run and quit?"), {u("quit --yes")});
-        w_->quitYes_ = yes;
-        QTimer::singleShot(100, w_, [this] { if (w_->close()) QApplication::closeAllWindows(); });   // the answer first; Help windows, too
+        // the answer first, then the window (Help windows, too). A run started in between is not ended by this quit:
+        // the quit is dropped, and the run goes on
+        QTimer::singleShot(100, w_, [this, yes, runs = w_->runs_] {
+            if (w_->runs_ != runs && !busy().isEmpty()) return;
+            w_->quitYes_ = yes;
+            const bool closed = w_->close();
+            w_->quitYes_ = false;
+            if (closed) QApplication::closeAllWindows();
+        });
         return ok();
     });
 }
@@ -496,26 +503,71 @@ QJsonObject CyclerRemote::handle(const QJsonObject &q) {
     return no(n.isEmpty() ? u("Which command?") : u("No command ") + n, names);
 }
 static constexpr qint64 kLongest = 1 << 20;   // bytes of one command
+CyclerRemote::~CyclerRemote() {
+    if (server_) server_->close();   // the socket goes before the lock is let go
+}
 bool CyclerRemote::listen(QString *why) {
-    // the first window holds the lock as long as it lives: a busy one is not taken for a crashed one
-    lock_ = std::make_unique<QLockFile>(QDir::temp().filePath(cyclerSocketName() + u(".lock")));
-    lock_->setStaleLockTime(0);
-    if (!lock_->tryLock(0)) { *why = u("Commands (librecycler-cli) go to the window opened first"); return false; }
-    QLocalSocket other;   // a socket left by a program that crashed is taken over, one that answers is not
-    other.connectToServer(cyclerSocketName());
-    if (other.waitForConnected(300)) { *why = u("Commands (librecycler-cli) go to the window opened first"); return false; }
-    QLocalServer::removeServer(cyclerSocketName());
-    server_ = new QLocalServer(this);
-    server_->setSocketOptions(QLocalServer::UserAccessOption);
-    if (!server_->listen(cyclerSocketName())) { *why = u("No commands from outside: ") + server_->errorString(); return false; }
-    connect(server_, &QLocalServer::newConnection, this, [this] {
-        while (QLocalSocket *s = server_->nextPendingConnection()) {
-            s->setReadBufferSize(kLongest);
-            connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
-            connect(s, &QLocalSocket::readyRead, this, [this, s] { read(s); });
-            read(s);
+    if (server_ && server_->isListening()) return true;
+    const QString another = u("Commands (librecycler-cli) go to the window opened first");
+    const auto refuse = [&](const QString &e) {
+        *why = e;
+        lock_.reset();
+        return false;
+    };
+    QString err;
+    const QString name = cyclerSocketName(&err, true);
+    if (name.isEmpty()) return refuse(u("No commands from outside: ") + err);
+    // one window per user: the lock first, before anything at the socket is touched. It is held as long as the window
+    // lives, so a busy window is not taken for a crashed one
+    if (!lock_) {
+        auto lock = std::make_unique<QLockFile>(remoteLockPath(name));
+        lock->setStaleLockTime(0);   // stale only when its program is gone
+        if (!lock->tryLock(0))
+            return refuse(lock->error() == QLockFile::LockFailedError ? another : u("No commands from outside: cannot lock ") + remoteLockPath(name));
+        lock_ = std::move(lock);
+    }
+#ifdef Q_OS_UNIX
+    // something at the socket's place while we hold the lock: removed only when it is our own socket and nobody answers
+    // (left by a crash); a live one (an older version without the lock) or anything else stays, and we refuse
+    {
+        const QByteArray at = QFile::encodeName(name);
+        struct stat st;
+        if (::lstat(at.constData(), &st) == 0) {
+            if (!S_ISSOCK(st.st_mode) || st.st_uid != ::getuid()) return refuse(u("No commands from outside: %1 is in the way").arg(name));
+            QLocalSocket other;
+            other.connectToServer(name);
+            if (other.waitForConnected(1000)) return refuse(another);
+            if (other.error() != QLocalSocket::ConnectionRefusedError) return refuse(u("No commands from outside: %1: %2").arg(name, other.errorString()));
+            QLocalServer::removeServer(name);
         }
-    });
+    }
+#else
+    // whoever answers at the name already (an older version without the lock, another TEMP folder) keeps it: Windows
+    // lets a second listener share a pipe name, so this is the check there
+    {
+        QLocalSocket other;
+        other.connectToServer(name);
+        if (other.waitForConnected(300)) return refuse(another);
+    }
+#endif
+    if (!server_) {
+        server_ = new QLocalServer(this);
+        connect(server_, &QLocalServer::newConnection, this, [this] {
+            while (QLocalSocket *s = server_->nextPendingConnection()) {
+                s->setReadBufferSize(kLongest);
+                connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+                connect(s, &QLocalSocket::readyRead, this, [this, s] { read(s); });
+                read(s);
+            }
+        });
+    }
+#ifdef Q_OS_WIN
+    server_->setSocketOptions(QLocalServer::UserAccessOption);   // the pipe: this user only
+#else
+    // the socket's folder is this user's alone (remotename.h); no options: Qt would put a new socket over an old one
+    server_->setSocketOptions(QLocalServer::NoOptions);
+#endif
+    if (!server_->listen(name)) return refuse(u("No commands from outside: ") + server_->errorString());
     return true;
 }
 static void send(QLocalSocket *s, const QJsonObject &o) { s->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n'), s->flush(); }

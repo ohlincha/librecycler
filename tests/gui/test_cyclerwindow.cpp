@@ -173,6 +173,10 @@ private slots:
         QVERIFY(home_.isValid());   // the runs are saved under Documents: not in the user's
         qputenv("HOME", home_.path().toUtf8());
         qputenv("XDG_CONFIG_HOME", home_.path().toUtf8());
+        // the settings in files of this test process only (also on Windows, where they would be in the registry): parallel
+        // tests do not clear each other's
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, home_.filePath("settings"));
         QCoreApplication::setOrganizationName("LibreCyclerTest");
         QSettings().clear();
         qputenv("LIBRECYCLER_SIM_SPEED", "0");
@@ -741,7 +745,7 @@ private slots:
     }
     void driven() {
         QSettings().clear();
-        qputenv("LIBRECYCLER_REMOTE", "librecycler-test-" + QByteArray::number(QCoreApplication::applicationPid()));
+        qputenv("LIBRECYCLER_REMOTE", "t-" + QByteArray::number(QCoreApplication::applicationPid()));   // short: macOS allows 104 bytes
         CyclerWindow w;
         w.show();
         CyclerRemote &r = *w.remote();
@@ -797,6 +801,14 @@ private slots:
         QVERIFY2(r.listen(&why), qPrintable(why));
         CyclerWindow second;
         QVERIFY(!second.remote()->listen(&why) && !why.isEmpty());
+#ifdef Q_OS_UNIX
+        {   // the socket and its lock in a folder of this user that nobody else may enter (also on macOS)
+            const QFileInfo at(cyclerSocketName());
+            QVERIFY(at.exists() && QFileInfo::exists(at.filePath() + ".lock"));
+            const QFileDevice::Permissions others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+            QVERIFY(!(QFileInfo(at.absolutePath()).permissions() & others));
+        }
+#endif
         QLocalSocket s;
         s.connectToServer(cyclerSocketName());
         s.write("no json\n{\"cmd\":\"state\"}\n");
@@ -815,6 +827,13 @@ private slots:
         });
         QMessageBox(QMessageBox::Information, "x", "x", QMessageBox::Ok, &w).exec();
         QCOMPARE(got, (QStringList{"open", "A dialog is open. Close it first.", "yes"}));
+        // a quit asked for while nothing ran does not end a run started before its turn
+        QVERIFY(good("quit"));
+        QVERIFY(good("simulate 8 600"));
+        QTest::qWait(500);
+        QVERIFY(w.isVisible() && run("state")["running"].toBool());
+        QVERIFY(good("stop"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run("state")["running"].toBool(), 10000);
         QVERIFY(good("quit"));
         QTRY_VERIFY(!w.isVisible());
         qunsetenv("LIBRECYCLER_REMOTE");

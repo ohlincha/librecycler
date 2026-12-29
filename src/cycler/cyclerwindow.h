@@ -48,6 +48,7 @@ private:
     CyclerRemote *remote_ = nullptr;
     QString *said_ = nullptr;   // a command runs: warnings are its answer, not a dialog
     bool quitYes_ = false;      // "quit --yes": no question
+    int runs_ = 0;              // runs and live sessions started: a pending "quit" does not end one started after it
     void warn(const QString &title, const QString &text);
     class ThermoLabel *thermo_ = nullptr;
     enum class RunSource { File, Live, Replay, Simulator };

@@ -584,6 +584,7 @@ void CyclerWindow::startSimulation() {
     stop_ = false;
     finished_ = false;
     running_ = true;
+    ++runs_;
     const double speed = qEnvironmentVariableIsSet("LIBRECYCLER_SIM_SPEED") ? qEnvironmentVariable("LIBRECYCLER_SIM_SPEED").toDouble() : 3600;
     if (worker_ && worker_->joinable()) worker_->join();
     worker_ = std::make_unique<std::thread>([this, sch, cap, speed, name] {
@@ -754,6 +755,7 @@ void CyclerWindow::startReplay(const QString &path, double speed) {
 
 void CyclerWindow::startSession(const LiveSession::Options &options) {
     if (running_ || liveRunning()) return;
+    ++runs_;
     // BTS's own files on this PC fill in the history: found automatically when listening on the network (or the
     // folder set in the live-session dialog); LIBRECYCLER_BTSDIR=folder for replays and tests
     LiveSession::Options o = options;

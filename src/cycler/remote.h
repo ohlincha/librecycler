@@ -1,7 +1,7 @@
 #pragma once
 // Driving the window from outside: librecycler-cli COMMAND [arguments], for people, scripts and AI agents. The program only listens:
-// no command sends anything to a cycler. The window has a local socket (same user, same computer) named librecycler-<user>, or
-// $LIBRECYCLER_REMOTE. One JSON object per line:
+// no command sends anything to a cycler. The window has a local socket (same user, same computer; remotename.h): on Unix in a
+// private folder of the user, on Windows the pipe librecycler-<user>; $LIBRECYCLER_REMOTE names it otherwise. One JSON object per line:
 //   {"cmd":"channel","args":["37-1-8"],"cwd":"/data"}  ->  {"ok":true,...}   or {"ok":false,"error":"...","choices":["..."]}
 // commands() is the one list of actions. Every button, menu entry, box and table names its commands (property "commands", "|" between
 // them); uncovered() lists the controls without one, and the window test fails when there are any.
@@ -23,6 +23,7 @@ class CyclerRemote : public QObject {
     Q_OBJECT
 public:
     explicit CyclerRemote(CyclerWindow *w);
+    ~CyclerRemote() override;
     struct Command { QString name, args, help, example; std::function<QJsonObject(QStringList)> run; };
     const QVector<Command> &commands() const { return commands_; }
     bool listen(QString *why);   // false: another window has the socket
