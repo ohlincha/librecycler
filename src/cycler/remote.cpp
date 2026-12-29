@@ -262,7 +262,7 @@ CyclerRemote::CyclerRemote(CyclerWindow *w) : QObject(w), w_(w) {
         // the answer first, then the window (Help windows, too). A run started in between is not ended by this quit:
         // the quit is dropped, and the run goes on
         QTimer::singleShot(100, w_, [this, yes, runs = w_->runs_] {
-            if (w_->runs_ != runs && !busy().isEmpty()) return;
+            if (w_->runs_ != runs || QApplication::activeModalWidget()) return;   // a run since, or a dialog opened
             w_->quitYes_ = yes;
             const bool closed = w_->close();
             w_->quitYes_ = false;
@@ -548,6 +548,8 @@ bool CyclerRemote::listen(QString *why) {
         QLocalSocket other;
         other.connectToServer(name);
         if (other.waitForConnected(300)) return refuse(another);
+        // busy or refused: something is there all the same
+        if (other.error() != QLocalSocket::ServerNotFoundError) return refuse(u("No commands from outside: %1: %2").arg(name, other.errorString()));
     }
 #endif
     if (!server_) {
