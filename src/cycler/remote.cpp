@@ -70,13 +70,13 @@ static int findChannel(QStringList *names, const QString &text) {
     return -1;
 }
 
-QJsonObject CyclerRemote::busy() const { return w_->running_ || w_->liveRunning() ? no(u("Busy: following BTS, a replay or a practice run. Stop it first."), {u("stop")}) : QJsonObject(); }
+QJsonObject CyclerRemote::busy() const { return w_->running_ || w_->liveRunning() ? no(u("Busy: following BTS, a replay or the simulator. Stop it first."), {u("stop")}) : QJsonObject(); }
 void CyclerRemote::add(const char *n, const char *args, const char *help, const char *example, std::function<QJsonObject(QStringList)> run) {
     commands_ << Command{u(n), u(args), u(help), u(example), std::move(run)};
 }
 
 QJsonObject CyclerRemote::state() const {
-    QJsonObject o{{u("page"), w_->tabs_->tabText(w_->tabs_->currentIndex())}, {u("pages"), list(pages())}, {u("practice"), w_->practice_->isChecked()},
+    QJsonObject o{{u("page"), w_->tabs_->tabText(w_->tabs_->currentIndex())}, {u("pages"), list(pages())}, {u("simulator"), w_->simulator()},
                   {u("following_bts"), w_->liveRunning() && w_->session_->options().source == LiveSession::Network}, {u("running"), w_->running_ || w_->liveRunning()},
                   {u("overview"), w_->overview_->listToggle_->isChecked() ? u("list") : u("tiles")}, {u("status"), list({w_->statusLeft_->text(), w_->statusRight_->text()})},
                   {u("cell"), w_->cell_->text()}, {u("dialog"), QApplication::activeModalWidget() != nullptr}};
@@ -151,7 +151,7 @@ CyclerRemote::CyclerRemote(CyclerWindow *w) : QObject(w), w_(w) {
         for (const Command &c : commands_) if (t.isEmpty() || c.name == t) all << QJsonObject{{u("command"), c.name}, {u("arguments"), c.args}, {u("help"), c.help}, {u("example"), u("librecycler-cli ") + c.example}};
         return all.isEmpty() ? no(u("No command ") + t, {u("help")}) : ok({{u("commands"), all}});
     });
-    add("state", "", "Page, pages, practice run or not, whether it follows BTS, recording, and the test shown with its findings", "state", [this](const QStringList &) { return ok(state()); });
+    add("state", "", "Page, pages, simulator or not, whether it follows BTS, recording, and the test shown with its findings", "state", [this](const QStringList &) { return ok(state()); });
     add("page", "NAME", "Shows a page: the overview or an open test", "page Overview", [this](const QStringList &a) {
         QStringList n;   // all, also hidden: the numbers must fit
         for (int i = 0; i < w_->tabs_->count(); ++i) n << w_->tabs_->tabText(i);
@@ -276,11 +276,11 @@ void CyclerRemote::addSources() {
     const auto started = [this] {   // startSession says why not in said_
         return w_->running_ || w_->liveRunning() ? ok(state()) : no(u("Not started"));
     };
-    add("practice", "[on|off]", "Help > Practice run: shows or leaves the settings of the simulator; simulate starts it", "practice on", [this](const QStringList &a) {
+    add("simulator", "[on|off]", "Instrument menu: Simulator (on) or Neware BTS (off); simulate starts it", "simulator on", [this](const QStringList &a) {
         const int k = a.isEmpty() ? 0 : find({u("on"), u("off")}, a[0]);
-        if (k < 0) return no(u("On or off?"), {u("practice on"), u("practice off")});
+        if (k < 0) return no(u("On or off?"), {u("simulator on"), u("simulator off")});
         if (const auto b = busy(); !b.isEmpty()) return b;
-        w_->practice_->setChecked(k == 0);
+        w_->setSimulator(k == 0);
         return ok(state());
     });
     add("open", "[--join] FILE...", "Opens cycling data (.ndax, .nda, .xlsx, .ndc, .csv), each in its page; --join: as one test", "open test.ndax", [this](QStringList a) {
@@ -309,13 +309,13 @@ void CyclerRemote::addSources() {
         w_->startSession(o);
         return started();
     });
-    add("simulate", "[cell|8|24 [60|600|3600|max]]", "Starts a practice run (simulated data): one cell with the schedule, or a cycler with 8 or 24 channels; times real time", "simulate 8 max", [this, started](const QStringList &a) {
+    add("simulate", "[cell|8|24 [60|600|3600|max]]", "Starts the simulator (simulated data): one cell with the schedule, or a cycler with 8 or 24 channels; times real time", "simulate 8 max", [this, started](const QStringList &a) {
         if (const auto b = busy(); !b.isEmpty()) return b;
         const int kind = a.isEmpty() ? w_->simKind_->currentIndex() : find({u("cell"), u("8"), u("24")}, a[0]);
         const int speed = a.size() < 2 ? w_->simSpeed_->currentIndex() : int(QStringList{u("60"), u("600"), u("3600"), u("max")}.indexOf(a[1]));
         if (kind < 0) return no(u("Simulate what: cell, 8 or 24 channels."), {u("simulate cell"), u("simulate 8 600"), u("simulate 24 max")});
         if (speed < 0) return no(u("Speed (times real time): 60, 600, 3600 or max."), {u("60"), u("600"), u("3600"), u("max")});
-        w_->practice_->setChecked(true);
+        w_->setSimulator(true);
         w_->simKind_->setCurrentIndex(kind), w_->simSpeed_->setCurrentIndex(speed), w_->sourceChanged();
         if (kind == 0) w_->startSimulation();
         else w_->startSimulatedCycler(w_->simKind_->currentData().toInt(), w_->simSpeed_->currentData().toDouble());
@@ -341,7 +341,7 @@ void CyclerRemote::addSources() {
         w_->startReplay(f, v);
         return w_->session_ ? ok(state()) : started();
     });
-    add("stop", "", "Stops following BTS, the replay or the practice run. The cycler goes on", "stop", [this](const QStringList &) {
+    add("stop", "", "Stops following BTS, the replay or the simulator. The cycler goes on", "stop", [this](const QStringList &) {
         if (busy().isEmpty()) return no(u("Nothing runs."));
         w_->stopRun();
         return ok(state());

@@ -74,6 +74,8 @@ private:
     QVector<echem::Finding> liveFindings(const LiveSession::TestSnapshot &snapshot) const;
     void sourceChanged();
     bool simulatedCell() const;
+    bool simulator() const;   // the instrument menu: Simulator chosen
+    void setSimulator(bool on);
     RunSource sessionSource() const;
     void updateBanner();
     RunView *addRun(const QString &title, RunSource source = RunSource::File);
@@ -103,7 +105,7 @@ private:
     QSpinBox *nCycles_ = nullptr;
     QLabel *simBanner_ = nullptr, *statusLeft_ = nullptr, *statusRight_ = nullptr, *finish_ = nullptr;
     QList<QWidget *> scheduleWidgets_;
-    QAction *practice_ = nullptr;   // Help > Practice run: on, the button starts the simulator
+    QComboBox *instrument_ = nullptr;   // the instrument menu: Neware BTS or Simulator (the button starts it)
     QLabel *follows_ = nullptr;
     QComboBox *simKind_ = nullptr, *simSpeed_ = nullptr;   // what the simulator plays
     QWidget *simBox_ = nullptr, *scheduleBox_ = nullptr, *liveBox_ = nullptr, *summaryBox_ = nullptr;

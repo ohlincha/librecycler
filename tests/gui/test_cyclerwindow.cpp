@@ -47,7 +47,12 @@ using namespace echem;
 
 class CyclerWindowTest : public QObject {
     Q_OBJECT
-    static QAction *practice(CyclerWindow &w) { return w.findChild<QAction *>("practiceRun"); }   // Help > Practice run
+    static QComboBox *instrument(CyclerWindow &w) { return w.findChild<QComboBox *>("instrumentMenu"); }   // Neware BTS or Simulator
+    static bool simulator(CyclerWindow &w) { return instrument(w)->currentData().toString() == "simulator"; }
+    static void choose(CyclerWindow &w, bool sim) {   // as the user does
+        instrument(w)->setCurrentIndex(sim ? 1 : 0);
+        emit instrument(w)->activated(instrument(w)->currentIndex());
+    }
     static QPushButton *button(QWidget &w, const QString &name) { return w.findChild<QPushButton *>(name); }
 
     static QWidget *tile(CyclerWindow &w, const QString &number) {
@@ -182,41 +187,52 @@ private slots:
         qputenv("LIBRECYCLER_SIM_SPEED", "0");
         qunsetenv("LIBRECYCLER_BTSDIR");
     }
-    void theStart() {   // it says what was found; the practice run is in the Help menu only
-        CyclerWindow w;
+    void theStart() {   // it says what was found; the instrument menu: Neware BTS at the start, Simulator by hand
+        {
+            CyclerWindow w;
+            w.show();
+            QVERIFY(instrument(w) && instrument(w)->isVisible() && instrument(w)->count() == 2);
+            QCOMPARE(instrument(w)->itemText(1), QString("Simulator"));
+            QVERIFY(!simulator(w));
+            QVERIFY(button(w, "measure")->isEnabled());
+            QCOMPARE(button(w, "measure")->text(), QStringLiteral("Follow BTS live…"));
+            QCOMPARE(w.findChild<QLabel *>("followState")->text(), QString("Not following BTS"));
+            QVERIFY(!w.findChild<QComboBox *>("simKind")->isVisible());
+            for (const QMenu *m : w.findChildren<QMenu *>())
+                for (const QAction *a : m->actions()) QVERIFY2(!a->text().contains("Practice"), qPrintable(a->text()));
+            choose(w, true);
+            QVERIFY(simulator(w) && w.findChild<QComboBox *>("simKind")->isVisible());
+            QCOMPARE(button(w, "measure")->text(), QString("Start simulator"));
+            choose(w, false);
+            QVERIFY(!w.findChild<QComboBox *>("simKind")->isVisible());
+            QCOMPARE(button(w, "measure")->text(), QStringLiteral("Follow BTS live…"));
+            choose(w, true);   // the simulator chosen last
+        }
+        CyclerWindow w;   // the next start: Neware BTS all the same
         w.show();
-        QVERIFY(button(w, "measure")->isEnabled());
-        QCOMPARE(button(w, "measure")->text(), QStringLiteral("Follow BTS live…"));
-        QCOMPARE(w.findChild<QLabel *>("followState")->text(), QString("Not following BTS"));
-        QVERIFY(!w.findChild<QWidget *>("instrumentMenu"));
-        QVERIFY(!w.findChild<QComboBox *>("simKind")->isVisible());
-        practice(w)->trigger();
-        QVERIFY(practice(w)->isChecked() && w.findChild<QComboBox *>("simKind")->isVisible());
-        QCOMPARE(button(w, "measure")->text(), QString("Start practice run"));
-        practice(w)->trigger();
-        QVERIFY(!w.findChild<QComboBox *>("simKind")->isVisible());
+        QVERIFY(!simulator(w));
         QCOMPARE(button(w, "measure")->text(), QStringLiteral("Follow BTS live…"));
     }
     void simulatedCell() {
         CyclerWindow w;
         w.show();
-        practice(w)->setChecked(true);
+        choose(w, true);
         QVERIFY(button(w, "measure")->isEnabled());
         button(w, "measure")->click();
-        QVERIFY(!practice(w)->isEnabled());
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 60000);
+        QVERIFY(!instrument(w)->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 60000);
         QCOMPARE(w.findChild<QTabWidget *>("runTabs")->count(), 2);   // the overview and the run
-        practice(w)->setChecked(false);
-        QVERIFY(!practice(w)->isChecked());
+        choose(w, false);
+        QVERIFY(!simulator(w));
         QCOMPARE(w.findChild<QTabWidget *>("runTabs")->count(), 2);   // the data stay
     }
     // Settings > Appearance in the running window: every view's colours as in a window that began in that theme
     void themeInTheRunningWindow() {
         const auto open = [](CyclerWindow &w) {
             w.show();
-            practice(w)->setChecked(true);
+            choose(w, true);
             button(w, "measure")->click();
-            QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 60000);
+            QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 60000);
         };
         const auto views = [](CyclerWindow &w) { return w.findChild<QTabBar *>("runPlots"); };
         Theme::apply(qApp, "light");
@@ -244,15 +260,15 @@ private slots:
     void simulatedCycler() {
         CyclerWindow w;
         w.show();
-        practice(w)->setChecked(true);
+        choose(w, true);
         auto *kind = w.findChild<QComboBox *>("simKind");
         kind->setCurrentIndex(kind->findData(8));
         button(w, "measure")->click();
-        QVERIFY(!practice(w)->isEnabled());
+        QVERIFY(!instrument(w)->isEnabled());
         QVERIFY(button(w, "stop")->isEnabled());
         button(w, "stop")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
-        QVERIFY(practice(w)->isChecked());
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
+        QVERIFY(simulator(w));
     }
 
     // names as in BTS, the cell's name on tile, list, tab and in what is copied and exported; kept over a restart
@@ -279,7 +295,7 @@ private slots:
             QVERIFY(list->item(3, 11)->text().contains(" d"));
 
             button(w, "stop")->click();
-            QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
             QTest::mouseDClick(tile(w, "1-4"), Qt::LeftButton);
             auto *tabs = w.findChild<QTabWidget *>("runTabs");
             QCOMPARE(tabs->count(), 2);
@@ -304,7 +320,7 @@ private slots:
         nameCell(tile(w, "1-4"), {5, 5}, "");
         for (const auto *l : tile(w, "1-4")->findChildren<QLabel *>()) QVERIFY(!l->isVisible() || !l->text().startsWith("·"));
         button(w, "stop")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
     }
 
     void nameStore() {
@@ -546,7 +562,7 @@ private slots:
         CyclerWindow w;
         w.show();
         fits(w, "overview");
-        practice(w)->setChecked(true);
+        choose(w, true);
         for (int k = 0; k < 2; ++k) {
             w.findChild<QComboBox *>("simKind")->setCurrentIndex(k);
             fits(w, "simulator settings");
@@ -598,7 +614,7 @@ private slots:
         if (QTest::currentTestFailed()) return;
         w.findChild<QComboBox *>("simKind")->setCurrentIndex(0);
         button(w, "measure")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 60000);
         everyTab("cell");
         if (QTest::currentTestFailed()) return;
         simulate(w, 24, 72000);
@@ -614,7 +630,7 @@ private slots:
         QTest::qWait(1200);
         everyTab("live");
         button(w, "stop")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
         LiveDialog live(&w);
         live.show();
         QCoreApplication::processEvents();
@@ -707,7 +723,7 @@ private slots:
                         QFAIL(qPrintable(QStringLiteral("window %1, tile %2 (%3 px): \"%4\" is cut").arg(width).arg(n).arg(tile(w, n)->width()).arg(l->text())));
         }
         button(w, "stop")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
     }
 
     // LIBRECYCLER_SHOTS=folder: pictures of the overview, the list and the tabs, named, in both themes
@@ -720,11 +736,11 @@ private slots:
         const auto run = [&](const QString &c, const QStringList &a) { return r.handle({{"cmd", c}, {"args", QJsonArray::fromStringList(a)}, {"cwd", home_.path()}}); };
         const auto text = [](const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)); };
         QJsonObject o = run("simulate", {"8", "3000"});
-        QVERIFY2(!o["ok"].toBool() && text(o).contains("60, 600, 3600 or max") && !w.isHidden() && !practice(w)->isChecked(), qPrintable(text(o)));
+        QVERIFY2(!o["ok"].toBool() && text(o).contains("60, 600, 3600 or max") && !w.isHidden() && !simulator(w), qPrintable(text(o)));
         o = run("simulate", {"9"});
         QVERIFY2(!o["ok"].toBool() && text(o).contains("cell, 8 or 24"), qPrintable(text(o)));
         QVERIFY(run("simulate", {"8", "max"})["ok"].toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(run("channels", {})["channels"].toArray().size() == 8 && practice(w)->isEnabled(), 90000);
+        QTRY_VERIFY_WITH_TIMEOUT(run("channels", {})["channels"].toArray().size() == 8 && instrument(w)->isEnabled(), 90000);
         o = run("channel", {"1-3"});   // one fits
         QVERIFY2(o["ok"].toBool() && o["page"].toString().contains("1-3"), qPrintable(text(o)));
         o = run("channel", {"9-9"});   // none
@@ -734,14 +750,14 @@ private slots:
         o = run("cycles", {"1-3", "500"});
         QVERIFY2(!o["ok"].toBool() && text(o).contains("the schedule is known"), qPrintable(text(o)));   // (typed: scheduleNotKnown)
         QVERIFY(!run("cycles", {"9-9", "5"})["ok"].toBool() && !run("name", {"9-9", "x"})["ok"].toBool());
-        QVERIFY(run("practice", {"off"})["ok"].toBool() && !practice(w)->isChecked());
+        QVERIFY(run("simulator", {"off"})["ok"].toBool() && !simulator(w));
         // several fit (1-3, 2-3, 3-3): it names those only and opens nothing
         QVERIFY(run("simulate", {"24", "max"})["ok"].toBool());
         QTRY_VERIFY_WITH_TIMEOUT(run("channels", {})["channels"].toArray().size() == 24, 90000);
         o = run("channel", {"3"});
         QVERIFY2(!o["ok"].toBool() && text(o).contains("2-3") && !text(o).contains("2-4"), qPrintable(text(o)));
         run("stop", {});
-        QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 20000);
     }
     void driven() {
         QSettings().clear();
@@ -763,11 +779,11 @@ private slots:
         QVERIFY(covered());
         for (const char *c : {"", "nonsense", "help nonsense", "page x", "close", "view Fade", "table", "save a.csv", "export a.xlsx", "copy", "zoom all", "set mass 1", "cyclerange 1 2", "channels", "channel 1-1",
                               "open", "open not-there.csv", "replay not-there.pcapng", "follow no-such-interface", "simulate 9", "simulate 8 5", "schedule rate -5", "schedule cycles 1.5", "stop", "theme pink", "points x",
-                              "name 1-1 A", "cycles 1-1 5", "picture", "practice maybe", "simulate 8 3000", "simulate 9", "thermometer none place cell"}) {
+                              "name 1-1 A", "cycles 1-1 5", "picture", "simulator maybe", "simulate 8 3000", "simulate 9", "thermometer none place cell"}) {
             const QJsonObject o = *c ? run(c) : r.handle({});
             QVERIFY2(!o["ok"].toBool() && !o["error"].toString().isEmpty(), c);
         }
-        for (const char *c : {"help", "help page methods", "help about", "state", "practice on", "schedule cycles 20", "tiles", "list", "tiles", "theme light", "points on", "points off", "folder", "name cell A 1", "picture w.png"}) QVERIFY2(good(c), c);
+        for (const char *c : {"help", "help page methods", "help about", "state", "simulator on", "schedule cycles 20", "tiles", "list", "tiles", "theme light", "points on", "points off", "folder", "name cell A 1", "picture w.png"}) QVERIFY2(good(c), c);
         QVERIFY(!good("picture w.png") && good("picture w.png --replace"));
         QCOMPARE(run("schedule")["cycles"].toInt(), 20);
 
@@ -918,7 +934,7 @@ private slots:
                 QTest::qWait(1200);
                 w.grab().save(base + "-tabs.png");
                 button(w, "stop")->click();
-                QTRY_VERIFY_WITH_TIMEOUT(practice(w)->isEnabled(), 10000);
+                QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
             }
         }
     }

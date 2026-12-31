@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- The instrument menu is back at the top left: **Neware BTS** or **Simulator**. Neware BTS is chosen at every start, also when the
+  simulator was used last. Help > Practice run is gone. Files open always.
+- Command line: `simulator on` and `simulator off` replace `practice`; `state` says `simulator`.
+
 ## 0.8.2
 
 - Commands from outside (librecycler-cli): on Linux and macOS the socket is in a folder only this user can open; on Windows a second

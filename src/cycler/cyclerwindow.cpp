@@ -120,16 +120,22 @@ CyclerWindow::CyclerWindow() {
     logo->setPixmap(QPixmap(QStringLiteral(":/icon.png")).scaled(28, 28, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     auto *brand = new QLabel(QStringLiteral("LibreCycler"), bar);
     brand->setProperty("role", "brand");
-    practice_ = new QAction(QStringLiteral("Practice run"), this);
-    practice_->setObjectName(QStringLiteral("practiceRun"));
-    practice_->setCheckable(true);
-    practice_->setProperty("commands", "practice|simulate");
+    // the instrument menu: the cycler (Neware BTS, followed live) or the simulator. At the start always the cycler, also when
+    // the simulator was chosen last: the start text says whether BTS was found and what to do. The simulator only by hand.
+    instrument_ = new QComboBox(bar);
+    instrument_->setObjectName(QStringLiteral("instrumentMenu"));
+    instrument_->setAccessibleName(QStringLiteral("Instrument"));
+    instrument_->addItem(QStringLiteral("Neware BTS"), QStringLiteral("bts"));
+    instrument_->addItem(QStringLiteral("Simulator"), QStringLiteral("simulator"));
+    instrument_->setProperty("commands", "simulator|simulate");
+    connect(instrument_, &QComboBox::activated, this, [this] { QSettings().setValue(QStringLiteral("gui/instrument"), instrument_->currentData()); });
     simBanner_ = new QLabel(QStringLiteral("SIMULATED DATA"), bar);
     simBanner_->setObjectName(QStringLiteral("simBanner"));
     simBanner_->hide();
     hl->addWidget(logo);
     hl->addWidget(brand);
     hl->addSpacing(10);
+    hl->addWidget(instrument_);
     hl->addWidget(simBanner_);
     hl->addStretch(1);
     rl->addWidget(bar);
@@ -256,8 +262,6 @@ void CyclerWindow::buildMenus() {
     Theme::addAppearanceMenu(menuBar(), this);
     QMenu *help = menuBar()->addMenu(QStringLiteral("&Help"));
     help->addAction(QStringLiteral("Instructions"), this, [this] { showHelp(QStringLiteral("index")); });
-    help->addAction(practice_);
-    connect(practice_, &QAction::toggled, this, &CyclerWindow::sourceChanged);
     help->addSeparator();
     help->addAction(QStringLiteral("Methods"), this, [this] { showHelp(QStringLiteral("methods")); });
     help->addAction(QStringLiteral("References"), this, [this] { showHelp(QStringLiteral("references")); });
@@ -310,7 +314,7 @@ QWidget *CyclerWindow::buildRight() {
     auto *sf = new QFormLayout(simBox_);
     sf->setContentsMargins(0, 0, 0, 6);
     sf->setVerticalSpacing(4);
-    sf->addRow(section(QStringLiteral("Practice run"), simBox_));
+    sf->addRow(section(QStringLiteral("Simulator"), simBox_));
     simKind_ = new QComboBox(simBox_);
     simKind_->setObjectName(QStringLiteral("simKind"));
     simKind_->addItem(QStringLiteral("One cell"), 0);   // 0: a cell with the schedule below, else the unit's channels
@@ -398,9 +402,10 @@ QWidget *CyclerWindow::buildRight() {
     l->addWidget(summaryBox_, 1);
     connect(measure_, &QPushButton::clicked, this, [this] {
         if (simulatedCell()) startSimulation();
-        else if (practice_->isChecked()) startSimulatedCycler(simKind_->currentData().toInt(), simSpeed_->currentData().toDouble());
-        else if (!practice_->isChecked()) startLive();
+        else if (simulator()) startSimulatedCycler(simKind_->currentData().toInt(), simSpeed_->currentData().toDouble());
+        else startLive();
     });
+    connect(instrument_, &QComboBox::currentIndexChanged, this, &CyclerWindow::sourceChanged);
     sourceChanged();
     connect(stop_btn_, &QPushButton::clicked, this, &CyclerWindow::stopRun);
     connect(clear_, &QPushButton::clicked, this, &CyclerWindow::clearOverview);
@@ -572,7 +577,7 @@ void CyclerWindow::startSimulation() {
     runPath_ = QDir(dir).filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HHmmss")) + QStringLiteral(".csv"));
     savedCount_ = 0;
     if (session_) clearOverview();
-    practice_->setChecked(true);
+    setSimulator(true);
     simKind_->setCurrentIndex(0);
     sourceChanged();
     cell_->setText(name);
@@ -602,7 +607,7 @@ void CyclerWindow::startSimulation() {
         live_.barcode = name;
         finished_ = true;
     });
-    statusLeft_->setText(QStringLiteral("Practice run: starting"));
+    statusLeft_->setText(QStringLiteral("Simulator: starting"));
     poll_->start();
     updateButtons();
 }
@@ -617,7 +622,7 @@ void CyclerWindow::pollRun() {
     }
     if (!snap.isEmpty()) {
         const int k = snap.size() - 1;
-        statusLeft_->setText(QStringLiteral("Practice run: cycle %1 of %5 · %2 · voltage %3 V · current %4 mA")
+        statusLeft_->setText(QStringLiteral("Simulator: cycle %1 of %5 · %2 · voltage %3 V · current %4 mA")
                                  .arg(snap.cycle[k]).arg(stepName(snap.kind[k])).arg(snap.v[k], 0, 'f', 3).arg(snap.i[k] * 1e3, 0, 'f', 3).arg(nCycles_->value()));
         // estimated finish, from the time per cycle so far
         if (snap.cycle[k] > 1 && !done) {
@@ -625,7 +630,7 @@ void CyclerWindow::pollRun() {
             const double speed = qEnvironmentVariableIsSet("LIBRECYCLER_SIM_SPEED") ? qEnvironmentVariable("LIBRECYCLER_SIM_SPEED").toDouble() : 3600;
             if (speed > 0) {
                 const double left = std::max(0.0, perCycle * nCycles_->value() - snap.t[k]) / speed;
-                finish_->setText(QStringLiteral("Practice run ends at about %1").arg(QDateTime::currentDateTime().addSecs(qint64(left)).toString(QStringLiteral("HH:mm"))));
+                finish_->setText(QStringLiteral("Simulator ends at about %1").arg(QDateTime::currentDateTime().addSecs(qint64(left)).toString(QStringLiteral("HH:mm"))));
             }
         }
         // saved as it comes in (every few hundred records) and at the end
@@ -644,7 +649,7 @@ void CyclerWindow::pollRun() {
         if (worker_ && worker_->joinable()) worker_->join();
         running_ = false;
         finish_->clear();
-        statusLeft_->setText(stop_ ? QStringLiteral("Practice run stopped") : QStringLiteral("Practice run ended"));
+        statusLeft_->setText(stop_ ? QStringLiteral("Simulator stopped") : QStringLiteral("Simulator ended"));
         updateButtons();
     }
 }
@@ -692,7 +697,7 @@ void CyclerWindow::updateButtons() {
     for (QWidget *w : scheduleWidgets_) w->setEnabled(!run);
     for (QWidget *w : {static_cast<QWidget *>(simKind_), static_cast<QWidget *>(simSpeed_)})
         w->setEnabled(!run && !listening);
-    practice_->setEnabled(!run && !listening);
+    instrument_->setEnabled(!run && !listening);
     follows_->setText(listening && session_->options().source == LiveSession::Network ? QStringLiteral("Following BTS live") : QStringLiteral("Not following BTS"));
     if (replayAct_) replayAct_->setEnabled(!run && !listening);
     cell_->setReadOnly(run || listening || !simulatedCell());
@@ -700,11 +705,13 @@ void CyclerWindow::updateButtons() {
                               : simulatedCell() ? QStringLiteral("Cell name") : QStringLiteral("From the cycler"));
 }
 
-bool CyclerWindow::simulatedCell() const { return practice_->isChecked() && simKind_->currentData().toInt() == 0; }
+bool CyclerWindow::simulator() const { return instrument_->currentData().toString() == QLatin1String("simulator"); }
+void CyclerWindow::setSimulator(bool on) { instrument_->setCurrentIndex(on ? 1 : 0); }
+bool CyclerWindow::simulatedCell() const { return simulator() && simKind_->currentData().toInt() == 0; }
 
 void CyclerWindow::sourceChanged() {
-    const bool sim = practice_->isChecked(), cell = simulatedCell();
-    measure_->setText(sim ? QStringLiteral("Start practice run") : QStringLiteral("Follow BTS live…"));
+    const bool sim = simulator(), cell = simulatedCell();
+    measure_->setText(sim ? QStringLiteral("Start simulator") : QStringLiteral("Follow BTS live…"));
     simBox_->setVisible(sim);
     if (auto *f = qobject_cast<QFormLayout *>(simBox_->layout())) showFormRow(f, simSpeed_, !cell);
     scheduleBox_->setVisible(cell);
@@ -786,8 +793,8 @@ void CyclerWindow::startSession(const LiveSession::Options &options) {
     session_ = std::move(session);
     thermo_->setLog(o.source == LiveSession::Network ? o.temperatures : nullptr);   // until the session ends: pollLive()
     tabs_->setCurrentIndex(0);
-    // Help > Practice run shows what runs, also when started from the command line
-    practice_->setChecked(o.source == LiveSession::Simulated);
+    // the instrument menu shows what runs, also when started from the command line
+    setSimulator(o.source == LiveSession::Simulated);
     if (o.source == LiveSession::Simulated) {
         if (simKind_->findData(o.sim.channels) < 0) simKind_->addItem(QStringLiteral("%1 channels").arg(o.sim.channels), o.sim.channels);
         simKind_->setCurrentIndex(simKind_->findData(o.sim.channels));
@@ -1011,7 +1018,7 @@ void CyclerWindow::pollLive() {
         const bool finished = session_->progress() >= 1;
         const QString end = o.source == LiveSession::Network ? QStringLiteral("Not following BTS: stopped")
                             : o.source == LiveSession::Simulated
-                                ? (finished ? QStringLiteral("Practice run ended") : QStringLiteral("Practice run stopped"))
+                                ? (finished ? QStringLiteral("Simulator ended") : QStringLiteral("Simulator stopped"))
                                 : (finished ? QStringLiteral("Replay ended") : QStringLiteral("Replay stopped"));
         updateBanner();
         statusLeft_->setText(e.isEmpty() ? end : QStringLiteral("Stopped: %1").arg(e));

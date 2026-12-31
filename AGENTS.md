@@ -11,7 +11,7 @@ macOS: LibreCycler.app/Contents/MacOS; Linux: /usr/bin. The program only reads: 
 - The commands go to the window opened first. While a dialog is open only `state`, `channels` and `picture` answer.
 - `LIBRECYCLER_REMOTE` gives the socket another name, for a second window or a test.
 
-Example without a cycler: `simulate 8 600`, `channels`, `channel NAME`, `view Fade`, `export test.xlsx`, `stop`.
+Example without a cycler: `simulate 8 600` (chooses Simulator in the instrument menu; `simulator off` goes back to Neware BTS), `channels`, `channel NAME`, `view Fade`, `export test.xlsx`, `stop`.
 
 In the code: `src/cycler/remote.cpp` has the one list of commands. A new control needs its command in `bind()`; the test `driven` in
 `tests/gui/test_cyclerwindow.cpp` fails when one has none.

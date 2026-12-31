@@ -10,7 +10,7 @@ Ubuntu (or `sudo apt install librecycler` from the
 
 ## Watch running tests
 
-Install LibreCycler on the computer that runs BTS and press **Follow BTS live**. Nothing is sent to the cycler. Without a cycler: **Help > Practice run**.
+Install LibreCycler on the computer that runs BTS and press **Follow BTS live**. Nothing is sent to the cycler. Without a cycler: **Simulator** in the instrument menu.
 
 - **Every channel on one page**: state, voltage, current, capacity and energy of the step.
 - **Step remaining** (an estimate: "about") and **Step elapsed**, from the test's own last cycles.
