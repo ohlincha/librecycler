@@ -33,7 +33,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             $env:QT_QPA_PLATFORM = "offscreen"
             foreach ($t in (Get-Content build\Testing\Temporary\LastTestsFailed.log | % { ($_ -split ":")[1] })) {
-              & "build\$t.exe" -o "$t.txt,txt" 2>&1 | Out-Host
+              $exe = $t; $fn = @(); if (-not (Test-Path "build\$t.exe") -and $t -match '^(test_[a-z0-9]+)_(.+)$') { $exe = $Matches[1]; $fn = @($Matches[2]) }
+              & "build\$exe.exe" @fn -o "$t.txt,txt" 2>&1 | Out-Host
               Get-Content "$t.txt" | Select-String -NotMatch "^PASS" | Out-Host
             }
             exit 1
