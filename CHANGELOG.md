@@ -5,6 +5,7 @@
 - The instrument menu is back at the top left: **Neware BTS** or **Simulator**. Neware BTS is chosen at every start, also when the
   simulator was used last. Help > Practice run is gone. Files open always.
 - Command line: `simulator on` and `simulator off` replace `practice`; `state` says `simulator`.
+- Leaving the simulator, or Clear after it, brings back the real thermometer. Quit names what it stops: following BTS, the replay or the simulator.
 
 ## 0.8.2
 

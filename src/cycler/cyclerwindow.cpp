@@ -128,7 +128,6 @@ CyclerWindow::CyclerWindow() {
     instrument_->addItem(QStringLiteral("Neware BTS"), QStringLiteral("bts"));
     instrument_->addItem(QStringLiteral("Simulator"), QStringLiteral("simulator"));
     instrument_->setProperty("commands", "simulator|simulate");
-    connect(instrument_, &QComboBox::activated, this, [this] { QSettings().setValue(QStringLiteral("gui/instrument"), instrument_->currentData()); });
     simBanner_ = new QLabel(QStringLiteral("SIMULATED DATA"), bar);
     simBanner_->setObjectName(QStringLiteral("simBanner"));
     simBanner_->hide();
@@ -668,6 +667,7 @@ void CyclerWindow::stopRun() {
 void CyclerWindow::clearOverview() {
     if (running_ || liveRunning()) return;
     session_.reset();
+    thermo_->setSimulated(false);   // the real thermometer again; the simulator's next start sets its own
     closeLiveTabs();
     sourceChanged();
     liveTimer_->stop();
@@ -711,6 +711,8 @@ bool CyclerWindow::simulatedCell() const { return simulator() && simKind_->curre
 
 void CyclerWindow::sourceChanged() {
     const bool sim = simulator(), cell = simulatedCell();
+    // the simulator left: the real thermometer again (a simulated cycler that still runs keeps its own)
+    if (thermo_ && !sim && !(liveRunning() && session_->options().source == LiveSession::Simulated)) thermo_->setSimulated(false);
     measure_->setText(sim ? QStringLiteral("Start simulator") : QStringLiteral("Follow BTS live…"));
     simBox_->setVisible(sim);
     if (auto *f = qobject_cast<QFormLayout *>(simBox_->layout())) showFormRow(f, simSpeed_, !cell);
@@ -798,6 +800,8 @@ void CyclerWindow::startSession(const LiveSession::Options &options) {
     if (o.source == LiveSession::Simulated) {
         if (simKind_->findData(o.sim.channels) < 0) simKind_->addItem(QStringLiteral("%1 channels").arg(o.sim.channels), o.sim.channels);
         simKind_->setCurrentIndex(simKind_->findData(o.sim.channels));
+        if (simSpeed_->findData(o.speed) < 0) simSpeed_->addItem(QStringLiteral("%1 × real time").arg(o.speed), o.speed);
+        simSpeed_->setCurrentIndex(simSpeed_->findData(o.speed));   // (LIBRECYCLER_REPLAY=sim,60: the panel says 60 ×)
     }
     sourceChanged();
     pendingChannel_ = qEnvironmentVariable("LIBRECYCLER_CHANNEL");
@@ -1046,16 +1050,26 @@ QTextBrowser *CyclerWindow::showHelp(const QString &page) {
     return b;
 }
 
+QString CyclerWindow::quitQuestion() const {
+    if (running_) return QStringLiteral("Stop the simulator and quit?");   // the simulated cell
+    if (!liveRunning()) return {};
+    switch (session_->options().source) {
+    case LiveSession::Network: return QStringLiteral("Stop following BTS and quit?");
+    case LiveSession::Replay: return QStringLiteral("Stop the replay and quit?");
+    default: return QStringLiteral("Stop the simulator and quit?");
+    }
+}
+
 void CyclerWindow::closeEvent(QCloseEvent *e) {
     if (liveRunning()) {
-        if (!quitYes_ && QMessageBox::question(this, QStringLiteral("Quit"), QStringLiteral("Stop following BTS and quit?")) != QMessageBox::Yes) {
+        if (!quitYes_ && QMessageBox::question(this, QStringLiteral("Quit"), quitQuestion()) != QMessageBox::Yes) {
             e->ignore();
             return;
         }
         session_->stop();
     }
     if (running_) {
-        if (!quitYes_ && QMessageBox::question(this, QStringLiteral("Quit"), QStringLiteral("Stop the run and quit?")) != QMessageBox::Yes) {
+        if (!quitYes_ && QMessageBox::question(this, QStringLiteral("Quit"), quitQuestion()) != QMessageBox::Yes) {
             e->ignore();
             return;
         }

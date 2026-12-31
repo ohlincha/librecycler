@@ -266,9 +266,20 @@ private slots:
         button(w, "measure")->click();
         QVERIFY(!instrument(w)->isEnabled());
         QVERIFY(button(w, "stop")->isEnabled());
+        auto *thermo = static_cast<ThermoLabel *>(w.findChild<QLabel *>("thermometer"));
+        QVERIFY(thermo->simulated());
         button(w, "stop")->click();
         QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
         QVERIFY(simulator(w));
+        choose(w, false);   // back to BTS: the real thermometer
+        QVERIFY(!thermo->simulated());
+        w.startReplay("sim", 60);   // as LIBRECYCLER_REPLAY=sim,60: the panel shows the speed it runs at
+        QCOMPARE(w.findChild<QComboBox *>("simSpeed")->currentData().toDouble(), 60.0);
+        QVERIFY(simulator(w) && thermo->simulated());
+        button(w, "stop")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(instrument(w)->isEnabled(), 10000);
+        button(w, "clear")->click();   // cleared: the real thermometer
+        QVERIFY(!thermo->simulated());
     }
 
     // names as in BTS, the cell's name on tile, list, tab and in what is copied and exported; kept over a restart
@@ -740,6 +751,7 @@ private slots:
         o = run("simulate", {"9"});
         QVERIFY2(!o["ok"].toBool() && text(o).contains("cell, 8 or 24"), qPrintable(text(o)));
         QVERIFY(run("simulate", {"8", "max"})["ok"].toBool());
+        QVERIFY2(text(run("quit", {})).contains("Stop the simulator and quit?"), qPrintable(text(run("quit", {}))));
         QTRY_VERIFY_WITH_TIMEOUT(run("channels", {})["channels"].toArray().size() == 8 && instrument(w)->isEnabled(), 90000);
         o = run("channel", {"1-3"});   // one fits
         QVERIFY2(o["ok"].toBool() && o["page"].toString().contains("1-3"), qPrintable(text(o)));

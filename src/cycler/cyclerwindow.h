@@ -76,6 +76,7 @@ private:
     bool simulatedCell() const;
     bool simulator() const;   // the instrument menu: Simulator chosen
     void setSimulator(bool on);
+    QString quitQuestion() const;   // what quitting would stop: following BTS, the replay or the simulator
     RunSource sessionSource() const;
     void updateBanner();
     RunView *addRun(const QString &title, RunSource source = RunSource::File);

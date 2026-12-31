@@ -256,9 +256,9 @@ CyclerRemote::CyclerRemote(CyclerWindow *w) : QObject(w), w_(w) {
         if (want.isValid()) w_->resize(before);
         return shot.save(f) ? ok({{u("file"), f}, {u("size"), u("%1x%2").arg(shot.width()).arg(shot.height())}}) : no(u("Not saved: ") + f, {u("picture FILE.png")});
     });
-    add("quit", "[--yes]", "Closes the program; --yes: also while it follows BTS or a run goes on", "quit", [this](const QStringList &a) {
+    add("quit", "[--yes]", "Closes the program; --yes: also while it follows BTS, a replay or the simulator runs", "quit", [this](const QStringList &a) {
         const bool yes = a.contains(u("--yes"));
-        if (!yes && !busy().isEmpty()) return no(w_->liveRunning() ? u("Stop following BTS and quit?") : u("Stop the run and quit?"), {u("quit --yes")});
+        if (!yes && !busy().isEmpty()) return no(w_->quitQuestion(), {u("quit --yes")});
         // the answer first, then the window (Help windows, too). A run started in between is not ended by this quit:
         // the quit is dropped, and the run goes on
         QTimer::singleShot(100, w_, [this, yes, runs = w_->runs_] {

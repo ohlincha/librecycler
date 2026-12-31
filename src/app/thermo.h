@@ -13,6 +13,7 @@ class ThermoLabel : public QLabel {
 public:
     explicit ThermoLabel(QWidget *parent = nullptr);
     void setSimulated(bool on);
+    bool simulated() const { return simulated_; }
     void setLog(std::shared_ptr<echem::TemperatureLog> log);   // every reading goes there too (null: none)
     bool logging() const;
     QString now() const;   // "now 54.2 °C, at the cell"; empty without a reading
