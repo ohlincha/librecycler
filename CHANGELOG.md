@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.8.3
 
 - The instrument menu is back at the top left: **Neware BTS** or **Simulator**. Neware BTS is chosen at every start, also when the
   simulator was used last. Help > Practice run is gone. Files open always.
