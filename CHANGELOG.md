@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.4
+
+- Windows: the instrument menu no longer makes the header 1 px too high, so all 24 channels stay in view. (0.8.3 has no installers
+  for this reason; its changes are below.)
+
 ## 0.8.3
 
 - The instrument menu is back at the top left: **Neware BTS** or **Simulator**. Neware BTS is chosen at every start, also when the
