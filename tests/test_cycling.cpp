@@ -793,6 +793,42 @@ private slots:
     // a CCCV charge: 1 mAh at constant current from 3.7 to 4.3 V (dQ/dV = 1/0.6 mAh/V everywhere), then 0.5 mAh at
     // constant voltage whose records scatter by 0.2 mV; a CC discharge back. The constant-voltage charge has no dV and must
     // not appear as a peak at 4.3 V (before: 0.5 mAh in one 5 mV bin, twenty times the true value)
+    // codex: a CCCV step that never reaches its limit keeps its whole CC part despite a 6 % current spike; a current that
+    // rebounds above 95 % during the CV phase stays out; a half that is only CV gives no curve (not one of zeros)
+    void dqdvConstantVoltageEdges() {
+        CyclerData d;
+        int count = 0;
+        double t = 0;
+        const auto rec = [&](CycStep k, double st, double v, double iMa, double qc, double qd) {
+            d.cycle << 1, d.step << count, d.stepCount << count, d.kind << k, d.t << t + st, d.stepT << st, d.v << v, d.i << iMa / 1e3;
+            d.qCharge << qc / 1e3, d.qDischarge << qd / 1e3, d.eCharge << 0, d.eDischarge << 0;
+        };
+        ++count;   // CCCV charge stopped at 4.2 V by time, a spike at record 60
+        for (int k = 0; k <= 100; ++k) rec(CycStep::CccvCharge, k * 30.0, 3.7 + 0.005 * k, k == 60 ? 1.06 : 1, k / 120.0, 0);
+        t += 3000, ++count;   // CV-only discharge
+        for (int k = 0; k <= 20; ++k) rec(CycStep::CvDischarge, k * 60.0, 4.2 + (k % 2) * 0.0002, -std::pow(0.85, k), 0, 0.02 * k);
+        const QVector<Dqdv> q = dqdv(d, 1, 0.005);
+        QCOMPARE(q.size(), 1);
+        QVERIFY(q[0].charge);
+        const double flat = 1e-3 / 0.6;
+        for (int b = 0; b < q[0].v.size(); ++b)
+            if (q[0].v[b] > 3.8 && q[0].v[b] < 4.1) QVERIFY2(std::abs(q[0].dqdv[b] / flat - 1) < 0.02, qPrintable(QString::number(q[0].v[b])));
+        // CV phase with a rebound: the current falls, rises to 97 % once, falls again; none of it counts
+        CyclerData e;
+        count = 0, t = 0;
+        const auto rec2 = [&](CycStep k, double st, double v, double iMa, double qc) {
+            e.cycle << 1, e.step << count, e.stepCount << count, e.kind << k, e.t << t + st, e.stepT << st, e.v << v, e.i << iMa / 1e3;
+            e.qCharge << qc / 1e3, e.qDischarge << 0, e.eCharge << 0, e.eDischarge << 0;
+        };
+        ++count;
+        for (int k = 0; k <= 120; ++k) rec2(CycStep::CccvCharge, k * 30.0, 3.7 + 0.005 * k, 1, k / 120.0);
+        for (int k = 1; k <= 20; ++k) rec2(CycStep::CccvCharge, 3600 + k * 90.0, 4.3 + (k % 2) * 0.0002, k == 5 ? 0.97 : std::pow(0.85, k), 1 + 0.5 * k / 20);
+        const QVector<Dqdv> r = dqdv(e, 1, 0.005);
+        QCOMPARE(r.size(), 1);
+        double top = 0;
+        for (double x : r[0].dqdv) top = std::max(top, x);
+        QVERIFY2(top < 1.05 * flat, qPrintable(QString::number(top / flat)));
+    }
     void dqdvLeavesOutConstantVoltage() {
         CyclerData d;
         int count = 0;

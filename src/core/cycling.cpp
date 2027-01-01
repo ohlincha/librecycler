@@ -1606,9 +1606,10 @@ QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
     QVector<Dqdv> out;
     if (!(dv > 0) || !hasCyclingColumns(d)) return out;
     // each half of the cycle (consecutive charge or discharge steps) as a list of record pairs (k-1, k) inside one step;
-    // the constant-voltage parts are left out: a CV step, and the records of a CCCV step once the current has fallen
-    // below 95 % of the step's largest (the same test as for the constant-current part elsewhere). The voltage still
-    // scatters there by a record's resolution, so their charge would pile up in the top bin as a false peak
+    // the constant-voltage parts are left out: a CV step, and the rest of a CCCV step from where the voltage has reached
+    // the step's limit (within 2 mV) and the current has fallen below 95 % of its constant-current value (the median
+    // away from the limit, so one spike does not move it). The voltage still scatters there by a record's resolution,
+    // so their charge would pile up in the top bin as a false peak. Bins and counts come from the records kept.
     struct Half { bool charge = true; QVector<int> ends; double vmin = INFINITY, vmax = -INFINITY; int records = 0; };
     QVector<Half> halves;
     for (const Run &u : runs(d)) {
@@ -1617,19 +1618,30 @@ QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
         if (!ch && !dis) continue;
         if (halves.isEmpty() || halves.last().charge != ch) halves << Half{ch, {}};
         Half &h = halves.last();
-        double maxI = 0;
-        for (int k = u.a; k <= u.b; ++k) {
-            maxI = std::max(maxI, std::abs(d.i[k]));
-            h.vmin = std::min(h.vmin, d.v[k]), h.vmax = std::max(h.vmax, d.v[k]);
-        }
-        h.records += u.b - u.a + 1;
         if (u.kind == CycStep::CvCharge || u.kind == CycStep::CvDischarge) continue;
-        const bool cccv = u.kind == CycStep::CccvCharge || u.kind == CycStep::CccvDischarge;
-        for (int k = u.a + 1; k <= u.b; ++k)
-            if (!cccv || std::abs(d.i[k]) >= 0.95 * maxI) h.ends << k;
+        int end = u.b;   // the last record of the constant-current part
+        if (u.kind == CycStep::CccvCharge || u.kind == CycStep::CccvDischarge) {
+            double lim = ch ? -INFINITY : INFINITY;
+            for (int k = u.a; k <= u.b; ++k) lim = ch ? std::max(lim, d.v[k]) : std::min(lim, d.v[k]);
+            QVector<double> cc;
+            for (int k = u.a; k <= u.b; ++k)
+                if (std::abs(d.v[k] - lim) > 0.002) cc << std::abs(d.i[k]);
+            double ref = 0;
+            if (!cc.isEmpty()) {
+                std::nth_element(cc.begin(), cc.begin() + cc.size() / 2, cc.end());
+                ref = cc[cc.size() / 2];
+            }
+            for (int k = u.a; k <= u.b; ++k)
+                if (std::abs(d.v[k] - lim) <= 0.002 && std::abs(d.i[k]) < 0.95 * ref) { end = k - 1; break; }
+        }
+        for (int k = u.a + 1; k <= end; ++k) {
+            h.ends << k;
+            h.vmin = std::min({h.vmin, d.v[k - 1], d.v[k]}), h.vmax = std::max({h.vmax, d.v[k - 1], d.v[k]});
+        }
+        if (end >= u.a) h.records += end - u.a + 1;
     }
     for (const Half &h : halves) {
-        if (h.records < 3) continue;
+        if (h.records < 3 || h.ends.isEmpty()) continue;
         const double vmin = h.vmin, vmax = h.vmax;
         const int nb = int(std::ceil((vmax - vmin) / dv));
         if (nb < 3 || nb > 100000) continue;
