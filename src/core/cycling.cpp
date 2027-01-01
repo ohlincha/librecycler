@@ -1607,7 +1607,7 @@ QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
     if (!(dv > 0) || !hasCyclingColumns(d)) return out;
     // each half of the cycle (consecutive charge or discharge steps) as a list of record pairs (k-1, k) inside one step;
     // the constant-voltage parts are left out: a CV step, and the rest of a CCCV step from where the voltage has reached
-    // the step's limit (within 2 mV) and the current has fallen below 95 % of its constant-current value (the median
+    // the step's limit (within 2 mV of its last records) and the current has fallen below 95 % of its constant-current value (the median
     // away from the limit, so one spike does not move it). The voltage still scatters there by a record's resolution,
     // so their charge would pile up in the top bin as a false peak. Bins and counts come from the records kept.
     struct Half { bool charge = true; QVector<int> ends; double vmin = INFINITY, vmax = -INFINITY; int records = 0; };
@@ -1621,18 +1621,20 @@ QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
         if (u.kind == CycStep::CvCharge || u.kind == CycStep::CvDischarge) continue;
         int end = u.b;   // the last record of the constant-current part
         if (u.kind == CycStep::CccvCharge || u.kind == CycStep::CccvDischarge) {
-            double lim = ch ? -INFINITY : INFINITY;
-            for (int k = u.a; k <= u.b; ++k) lim = ch ? std::max(lim, d.v[k]) : std::min(lim, d.v[k]);
+            // the limit: the median voltage of the step's last five records (a CV phase ends the step; one overshoot does not move it)
+            QVector<double> tail;
+            for (int k = std::max(u.a, u.b - 4); k <= u.b; ++k) tail << d.v[k];
+            std::nth_element(tail.begin(), tail.begin() + tail.size() / 2, tail.end());
+            const double lim = tail[tail.size() / 2];
+            const auto atLim = [&](int k) { return ch ? d.v[k] >= lim - 0.002 : d.v[k] <= lim + 0.002; };   // or beyond it
             QVector<double> cc;
             for (int k = u.a; k <= u.b; ++k)
-                if (std::abs(d.v[k] - lim) > 0.002) cc << std::abs(d.i[k]);
-            double ref = 0;
-            if (!cc.isEmpty()) {
-                std::nth_element(cc.begin(), cc.begin() + cc.size() / 2, cc.end());
-                ref = cc[cc.size() / 2];
-            }
+                if (!atLim(k)) cc << std::abs(d.i[k]);
+            if (cc.isEmpty()) continue;   // at the limit throughout: all constant voltage
+            std::nth_element(cc.begin(), cc.begin() + cc.size() / 2, cc.end());
+            const double ref = cc[cc.size() / 2];
             for (int k = u.a; k <= u.b; ++k)
-                if (std::abs(d.v[k] - lim) <= 0.002 && std::abs(d.i[k]) < 0.95 * ref) { end = k - 1; break; }
+                if (atLim(k) && std::abs(d.i[k]) < 0.95 * ref) { end = k - 1; break; }
         }
         for (int k = u.a + 1; k <= end; ++k) {
             h.ends << k;

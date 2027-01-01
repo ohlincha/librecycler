@@ -822,7 +822,9 @@ private slots:
         };
         ++count;
         for (int k = 0; k <= 120; ++k) rec2(CycStep::CccvCharge, k * 30.0, 3.7 + 0.005 * k, 1, k / 120.0);
-        for (int k = 1; k <= 20; ++k) rec2(CycStep::CccvCharge, 3600 + k * 90.0, 4.3 + (k % 2) * 0.0002, k == 5 ? 0.97 : std::pow(0.85, k), 1 + 0.5 * k / 20);
+        for (int k = 1; k <= 20; ++k) rec2(CycStep::CccvCharge, 3600 + k * 90.0, k == 1 ? 4.305 : 4.3 + (k % 2) * 0.0002, k == 5 ? 0.97 : std::pow(0.85, k), 1 + 0.5 * k / 20);   // an overshoot of 5 mV at the switch
+        ++count;   // a CCCV step at its limit throughout
+        for (int k = 0; k <= 20; ++k) rec2(CycStep::CccvCharge, 5400 + k * 60.0, 4.3 + (k % 2) * 0.0002, std::pow(0.85, k), 1.5 + 0.01 * k);
         const QVector<Dqdv> r = dqdv(e, 1, 0.005);
         QCOMPARE(r.size(), 1);
         double top = 0;
