@@ -1,5 +1,14 @@
 # Changes
 
+## 0.8.5
+
+- dQ/dV leaves out the constant-voltage part of CCCV and CV steps: its charge piled up in the top bin as a false peak, about
+  twenty times the true value.
+- The fade models are compared with AICc counting the residual variance as a parameter (Banks & Joyner 2017); in close cases
+  another model, and so another "cycles to 80 %", can be chosen.
+- Student's t above 10 degrees of freedom from Abramowitz & Stegun 26.7.5 (it was up to 2 % too large).
+- Calculations checked against published formulas and worked examples (new tests).
+
 ## 0.8.4
 
 - Windows: the instrument menu no longer makes the header 1 px too high, so all 24 channels stay in view. (0.8.3 has no installers
