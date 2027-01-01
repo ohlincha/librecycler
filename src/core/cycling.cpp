@@ -1604,17 +1604,40 @@ QVector<Profile> voltageProfile(const CyclerData &d, int cycle) {
 
 QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
     QVector<Dqdv> out;
-    if (!(dv > 0)) return out;
-    for (const Profile &p : voltageProfile(d, cycle)) {
-        if (p.q.size() < 3) continue;
-        double vmin = INFINITY, vmax = -INFINITY;
-        for (double v : p.v) vmin = std::min(vmin, v), vmax = std::max(vmax, v);
+    if (!(dv > 0) || !hasCyclingColumns(d)) return out;
+    // each half of the cycle (consecutive charge or discharge steps) as a list of record pairs (k-1, k) inside one step;
+    // the constant-voltage parts are left out: a CV step, and the records of a CCCV step once the current has fallen
+    // below 95 % of the step's largest (the same test as for the constant-current part elsewhere). The voltage still
+    // scatters there by a record's resolution, so their charge would pile up in the top bin as a false peak
+    struct Half { bool charge = true; QVector<int> ends; double vmin = INFINITY, vmax = -INFINITY; int records = 0; };
+    QVector<Half> halves;
+    for (const Run &u : runs(d)) {
+        if (u.cycle != cycle) continue;
+        const bool ch = isCharge(u.kind), dis = isDischarge(u.kind);
+        if (!ch && !dis) continue;
+        if (halves.isEmpty() || halves.last().charge != ch) halves << Half{ch, {}};
+        Half &h = halves.last();
+        double maxI = 0;
+        for (int k = u.a; k <= u.b; ++k) {
+            maxI = std::max(maxI, std::abs(d.i[k]));
+            h.vmin = std::min(h.vmin, d.v[k]), h.vmax = std::max(h.vmax, d.v[k]);
+        }
+        h.records += u.b - u.a + 1;
+        if (u.kind == CycStep::CvCharge || u.kind == CycStep::CvDischarge) continue;
+        const bool cccv = u.kind == CycStep::CccvCharge || u.kind == CycStep::CccvDischarge;
+        for (int k = u.a + 1; k <= u.b; ++k)
+            if (!cccv || std::abs(d.i[k]) >= 0.95 * maxI) h.ends << k;
+    }
+    for (const Half &h : halves) {
+        if (h.records < 3) continue;
+        const double vmin = h.vmin, vmax = h.vmax;
         const int nb = int(std::ceil((vmax - vmin) / dv));
         if (nb < 3 || nb > 100000) continue;
         QVector<double> acc(nb, 0);
-        for (int k = 1; k < p.q.size(); ++k) {
-            const double v0 = p.v[k - 1], v1 = p.v[k], dq = p.q[k] - p.q[k - 1];
-            if (std::abs(v1 - v0) < 1e-9) continue;   // constant voltage: no dV, left out
+        const auto &qOf = h.charge ? d.qCharge : d.qDischarge;
+        for (int k : h.ends) {
+            const double v0 = d.v[k - 1], v1 = d.v[k], dq = std::abs(qOf.value(k)) - std::abs(qOf.value(k - 1));
+            if (std::abs(v1 - v0) < 1e-9) continue;   // no dV
             // the charge spread over the bins the step crosses
             const double lo = std::min(v0, v1), hi = std::max(v0, v1);
             const int b0 = std::clamp(int((lo - vmin) / dv), 0, nb - 1), b1 = std::clamp(int((hi - vmin) / dv), 0, nb - 1);
@@ -1624,13 +1647,13 @@ QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv) {
             }
         }
         Dqdv r;
-        r.charge = p.charge;
+        r.charge = h.charge;
         for (int b = 0; b < nb; ++b) {
             double s = 0;
             int m = 0;
             for (int j = std::max(0, b - 1); j <= std::min(nb - 1, b + 1); ++j) s += acc[j], ++m;
             r.v << vmin + (b + 0.5) * dv;
-            r.dqdv << (p.charge ? 1 : -1) * s / m / dv;
+            r.dqdv << (h.charge ? 1 : -1) * s / m / dv;
         }
         out << r;
     }

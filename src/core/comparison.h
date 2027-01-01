@@ -15,6 +15,8 @@ struct CompareCell {
 // one group name per cell: a number at the end tells twins apart ("Cathode A-1", "Cathode A-2"), else one number inside
 // the name; dates and masses in the name do not count
 QStringList twinGroups(const QStringList &names);
+// the two-sided 95 % quantile of Student's t with df degrees of freedom (NaN below 1)
+double t95(int df);
 
 struct CompareRow {
     QString name, unit;

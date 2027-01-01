@@ -159,8 +159,8 @@ struct Profile { QVector<double> q, v; bool charge = true; };
 QMap<int, QVector<Profile>> voltageProfiles(const CyclerData &d, int first, int last);
 QVector<Profile> voltageProfile(const CyclerData &d, int cycle);
 
-// dQ/dV against V for one cycle, from the constant-current parts (constant-voltage parts have no dV): bins of dv volts,
-// smoothed over three bins. Charge positive, discharge negative (the usual layout).
+// dQ/dV against V for one cycle, from the constant-current parts (constant-voltage parts, also the CV end of a CCCV
+// step, are left out: they have no dV): bins of dv volts, smoothed over three bins. Charge positive, discharge negative (the usual layout).
 struct Dqdv { QVector<double> v, dqdv; bool charge = true; };
 QVector<Dqdv> dqdv(const CyclerData &d, int cycle, double dv = 0.005);
 

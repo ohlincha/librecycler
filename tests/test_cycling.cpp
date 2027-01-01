@@ -3,6 +3,7 @@
 #include "core/cycfile.h"
 #include "core/cycling.h"
 #include "core/cyclesim.h"
+#include "core/lsq.h"
 
 #include <QRandomGenerator>
 #include <QTemporaryDir>
@@ -788,6 +789,42 @@ private slots:
         for (int b = 0; b < q[0].v.size(); ++b)
             if (q[0].v[b] > 3.5 && q[0].v[b] < 4.0 && q[0].dqdv[b] > best) best = q[0].dqdv[b], at = q[0].v[b];
         QVERIFY(at > 3.6 && at < 3.8);
+    }
+    // a CCCV charge: 1 mAh at constant current from 3.7 to 4.3 V (dQ/dV = 1/0.6 mAh/V everywhere), then 0.5 mAh at
+    // constant voltage whose records scatter by 0.2 mV; a CC discharge back. The constant-voltage charge has no dV and must
+    // not appear as a peak at 4.3 V (before: 0.5 mAh in one 5 mV bin, twenty times the true value)
+    void dqdvLeavesOutConstantVoltage() {
+        CyclerData d;
+        int count = 0;
+        double t = 0;
+        const auto rec = [&](CycStep k, double st, double v, double iMa, double qc, double qd) {
+            d.cycle << 1, d.step << count, d.stepCount << count, d.kind << k, d.t << t + st, d.stepT << st, d.v << v, d.i << iMa / 1e3;
+            d.qCharge << qc / 1e3, d.qDischarge << qd / 1e3, d.eCharge << 0, d.eDischarge << 0;
+        };
+        ++count;
+        for (int k = 0; k <= 120; ++k) rec(CycStep::CccvCharge, k * 30.0, 3.7 + 0.005 * k, 1, k / 120.0, 0);
+        for (int k = 1; k <= 20; ++k) rec(CycStep::CccvCharge, 3600 + k * 90.0, 4.3 + (k % 2) * 0.0002, std::pow(0.85, k), 1 + 0.5 * k / 20, 0);
+        t += 5400, ++count;
+        for (int k = 0; k <= 120; ++k) rec(CycStep::CcDischarge, k * 45.0, 4.3 - 0.005 * k, -1, 0, 1.5 * k / 120);
+        const QVector<Dqdv> q = dqdv(d, 1, 0.005);
+        QCOMPARE(q.size(), 2);
+        const double flat = 1e-3 / 0.6;   // Ah/V
+        double top = 0;
+        for (int b = 0; b < q[0].v.size(); ++b) top = std::max(top, q[0].dqdv[b]);
+        QVERIFY2(top < 1.05 * flat, qPrintable(QString::number(top / flat)));
+        for (int b = 0; b < q[0].v.size(); ++b)   // away from the ends: the constant-current slope
+            if (q[0].v[b] > 3.8 && q[0].v[b] < 4.2) QVERIFY(std::abs(q[0].dqdv[b] / flat - 1) < 0.02);
+        for (int b = 0; b < q[1].v.size(); ++b)
+            if (q[1].v[b] > 3.8 && q[1].v[b] < 4.2) QVERIFY(std::abs(q[1].dqdv[b] / (-1.5e-3 / 0.6) - 1) < 0.02);
+    }
+    // AICc of a least-squares fit counts the residual variance as a parameter: K = fitted parameters + 1
+    void aiccCountsVariance() {
+        QVector<double> x, y;
+        for (int k = 0; k < 10; ++k) x << k, y << 1 - 0.01 * k + (k % 2 ? 0.002 : -0.002);
+        const LsqResult f = lsqFit([](const QVector<double> &p, double n) { return p[0] - p[1] * n; }, x, y, {1, 0.001});
+        QVERIFY(f.ok);
+        const int n = 10, K = 3;
+        QVERIFY(std::abs(f.aic() - (n * std::log(f.ssr / n) + 2.0 * K + 2.0 * K * (K + 1) / (n - K - 1))) < 1e-9);
     }
 };
 

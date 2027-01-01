@@ -129,6 +129,14 @@ static Result run(const CyclerData &d, CyclingDetail *det = nullptr, double mass
 class TestComparison : public QObject {
     Q_OBJECT
 private slots:
+    // Student's t, two-sided 95 %: the printed table (e.g. NIST/SEMATECH e-Handbook 1.3.6.7.2) at 11, 20, 30, 60, 120
+    void studentT() {
+        QVERIFY(std::isnan(t95(0)));
+        QCOMPARE(t95(1), 12.706);
+        QCOMPARE(t95(10), 2.228);
+        const QList<QPair<int, double>> table{{11, 2.201}, {15, 2.131}, {20, 2.086}, {30, 2.042}, {60, 2.000}, {120, 1.980}};
+        for (const auto &[df, t] : table) QVERIFY2(std::abs(t95(df) - t) < 0.0015, qPrintable(QString::number(df)));
+    }
     void lithiumAtTheStart() {
         CyclingDetail det;
         double e = 0;

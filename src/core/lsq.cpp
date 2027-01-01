@@ -7,8 +7,10 @@
 
 namespace echem {
 
+// AICc of a least-squares fit: n ln(SSR/n) + 2K + 2K(K+1)/(n-K-1), where K counts the fitted parameters and the
+// residual variance, which is estimated too (Banks & Joyner, Appl. Math. Lett. 74 (2017) 33, doi:10.1016/j.aml.2017.05.005)
 double LsqResult::aic() const {
-    const int k = int(p.size());
+    const int k = int(p.size()) + 1;
     if (n <= k + 1 || !(ssr > 0)) return std::numeric_limits<double>::infinity();
     return n * std::log(ssr / n) + 2.0 * k + 2.0 * k * (k + 1) / (n - k - 1);
 }

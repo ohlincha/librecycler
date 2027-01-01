@@ -8,14 +8,20 @@
 namespace echem {
 namespace {
 // two-sided 95 % of Student's t
-double t95(int df) {
-    static const double t[] = {12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23};
-    return df < 1 ? kNaN : df <= 10 ? t[df - 1] : 2.0 + 2.4 / df;
-}
 QString digits(double x, const QString &unit) {
     return std::isfinite(x) ? QString::number(x, 'f', unit == QLatin1String("mAh") ? 3 : 1) : QStringLiteral("–");
 }
 }  // namespace
+
+double t95(int df) {
+    static const double t[] = {12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228};
+    if (df < 1) return kNaN;
+    if (df <= 10) return t[df - 1];
+    // above: the expansion in 1/df about the normal quantile (Abramowitz & Stegun 26.7.5), within 0.001 of the table
+    const double z = 1.959963984540054, z2 = z * z, v = df;
+    return z + (z2 * z + z) / (4 * v) + (5 * z2 * z2 * z + 16 * z2 * z + 3 * z) / (96 * v * v) +
+           (3 * z2 * z2 * z2 * z + 19 * z2 * z2 * z + 17 * z2 * z - 15 * z) / (384 * v * v * v);
+}
 
 QStringList twinGroups(const QStringList &names) {
     static const QRegularExpression drop(QStringLiteral("\\b(?:\\d{4}([-./])\\d{1,2}\\1\\d{1,2}|(?:[0-2]?\\d|3[01])([-./ ])(?:[0-2]?\\d|3[01])\\2(?:20\\d{2}|[1-3]\\d)|[1-3]\\d([-./ ])[01]?\\d\\3(?:[0-2]?\\d|3[01]))\\b|\\b\\d{1,2}[- ]?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[- ]?\\d{2,4}\\b|\\b\\d+(?:[.,]\\d+)?\\s*mg\\b"),
