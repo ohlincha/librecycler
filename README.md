@@ -25,7 +25,7 @@ Windows needs [Npcap](https://npcap.com) for following BTS live. Channels are nu
 
 ![LibreCycler: one test with its cycles (simulated)](docs/librecycler-test.png)
 
-Open .ndax, .nda (BTS 7, 8, 9), .ndc, or the Excel export of BTS.
+Open .ndax, .nda (BTS 7, 8, 9), .ndc, or the Excel or CSV export of BTS.
 
 - Capacity, coulombic and energy efficiency, retention, fade per cycle with its uncertainty, cycles to 80 %
 - Rate tests are found by themselves; retention is given at one current only
