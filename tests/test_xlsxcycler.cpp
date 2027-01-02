@@ -1,4 +1,5 @@
 // The cycler's Excel export (.xlsx): made-up workbooks, whole and damaged.
+#include "core/cycfile.h"
 #include "core/cycling.h"
 #include "core/inflate.h"
 #include "core/xlsxcycler.h"
@@ -90,7 +91,58 @@ class TestXlsxCycler : public QObject {
         QVERIFY(std::abs(det.rows[0].ce - 0.95) < 2e-3);
     }
 
+    QString csvFile(const QString &name, const Rows &rows, char sep = ',', bool bom = false, bool quoted = false, bool twoSpaces = false) {
+        const QString path = dir_.filePath(name);
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly)) return {};
+        if (bom) f.write("\xef\xbb\xbf");
+        for (const QStringList &r : rows) {
+            QStringList cells;
+            for (QString c : r) {
+                if (twoSpaces && c.size() == 19 && c[10] == ' ') c.insert(10, ' ');
+                cells << (quoted ? '"' + c + '"' : c);
+            }
+            f.write(cells.join(QLatin1Char(sep)).toUtf8() + "\r\n");
+        }
+        return path;
+    }
+
 private slots:
+    // Neware's CSV export: the record sheet's columns in a text file (comma, semicolon or tab; BOM; quotes; the date with
+    // two spaces as some exports write it), read like the record sheet; through readCyclerFile, too
+    void newareCsv() {
+        const Rows r = records(3, true);
+        CyclerData x;
+        QString e;
+        QVERIFY2(readCyclerXlsx(book("same.xlsx", {{"record", r}}), &x, &e), qPrintable(e));
+        struct Way { const char *name; char sep; bool bom, quoted, twoSpaces; };
+        for (const Way &w : {Way{"comma.csv", ',', false, false, false}, Way{"semicolon.csv", ';', true, false, false},
+                             Way{"tab.csv", '\t', false, true, false}, Way{"spaces.csv", ',', true, true, true}}) {
+            CyclerData d;
+            const QString p = csvFile(w.name, r, w.sep, w.bom, w.quoted, w.twoSpaces);
+            QVERIFY2(readNewareCsv(p, &d, &e), qPrintable(w.name + (": " + e)));
+            QCOMPARE(d.size(), 3 * 122);
+            QCOMPARE(d.instrument, QStringLiteral("Neware BTS (CSV export)"));
+            QCOMPARE(d.cycle, x.cycle);
+            QCOMPARE(d.stepCount, x.stepCount);
+            QCOMPARE(d.t, x.t);
+            QCOMPARE(d.i, x.i);
+            QCOMPARE(d.qCharge, x.qCharge);
+            QCOMPARE(d.qDischarge, x.qDischarge);
+            QCOMPARE(d.seq, x.seq);
+            QCOMPARE(d.atMs, x.atMs);
+            QCOMPARE(d.started.toString("yyyy-MM-dd HH:mm"), QString("2020-01-01 08:00"));
+            QVERIFY2(!d.assumptions.join(' ').contains("dates not read"), qPrintable(d.assumptions.join('\n')));
+            check(d, 3);
+            CyclerData viaFile;
+            QVERIFY2(readCyclerFile(p, &viaFile, &e), qPrintable(e));
+            QCOMPARE(viaFile.size(), d.size());
+        }
+        // a CSV that is neither ours nor Neware's: refused, naming both
+        CyclerData d;
+        QVERIFY(!readCyclerFile(csvFile("other.csv", {{"a", "b"}, {"1", "2"}}), &d, &e));
+        QVERIFY2(e.contains("LibreCycler") && e.contains("Neware"), qPrintable(e));
+    }
     void whole() {
         CyclerData d;
         QString e;

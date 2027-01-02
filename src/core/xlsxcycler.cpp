@@ -2,6 +2,7 @@
 
 #include "core/inflate.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
@@ -262,7 +263,7 @@ Got timeIn(Column *c, const QByteArray &cell, double *v) {
 
 // "2026-01-31 13:44:47" (also with / or T), local time; the hour is kept, as Qt's conversion is slow for a million records
 QDateTime dateOf(const QByteArray &cell) {
-    const QByteArray s = cell.trimmed();
+    const QByteArray s = cell.simplified();   // (a CSV export can have two spaces between date and time)
     if (s.size() < 19) return {};
     int p[6] = {};
     static const int at[6] = {0, 5, 8, 11, 14, 17}, len[6] = {4, 2, 2, 2, 2, 2};
@@ -309,22 +310,61 @@ double withUnit(const QByteArray &s, const QHash<QString, double> &units) {
 }
 }  // namespace
 
-bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
+// Every row of a CSV export (UTF-8, also with a BOM): comma, semicolon or tab, whichever the heading has most of;
+// double quotes around a cell are taken off. A row that is cut short is passed as it is.
+static bool csvRows(const QString &path, const std::function<bool(const Cells &)> &row, QString *error, bool *stopped) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(error, f.errorString());
+    char sep = ',';
+    Cells cells;
+    bool stop = false;
+    while (!f.atEnd() && !stop) {
+        QByteArray line = f.readLine(64 * 1024 * 1024);
+        while (line.endsWith('\n') || line.endsWith('\r')) line.chop(1);
+        if (cells.row == 0) {
+            if (line.startsWith("\xef\xbb\xbf")) line = line.mid(3);
+            const qsizetype c = line.count(','), sc = line.count(';'), t = line.count('\t');
+            sep = t > c && t > sc ? '\t' : sc > c ? ';' : ',';
+        }
+        ++cells.row;
+        if (line.trimmed().isEmpty()) continue;
+        cells.resize(0);
+        QByteArray cell;
+        bool quoted = false;
+        for (qsizetype k = 0; k < line.size(); ++k) {
+            const char ch = line[k];
+            if (ch == '"' && quoted && k + 1 < line.size() && line[k + 1] == '"') cell += '"', ++k;
+            else if (ch == '"') quoted = !quoted;
+            else if (ch == sep && !quoted) cells << cell, cell.clear();
+            else cell += ch;
+        }
+        cells << cell;
+        if (cells.size() > kUsedColumns) cells.resize(kUsedColumns);
+        stop = !row(cells);
+    }
+    if (stopped) *stopped = stop;
+    return true;
+}
+
+// the Excel export (csv false), or the CSV export with the same columns as its record sheet
+static bool readRecords(const QString &path, CyclerData *out, QString *error, bool csv) {
     *out = CyclerData();
     out->path = path;
     const QString file = QFileInfo(path).fileName();
-    const QString other = QStringLiteral("%1: no record sheet. Export again from BTS "
-                                         "with the record sheet, or as .ndax.").arg(file);
+    const QString other = csv ? QStringLiteral("%1: not a LibreCycler record, and no columns of a Neware record "
+                                               "(Step Type, Time, Current, Voltage).").arg(file)
+                              : QStringLiteral("%1: no record sheet. Export again from BTS "
+                                               "with the record sheet, or as .ndax.").arg(file);
     ZipReader z;
     z.setStreamed(true);
     QString why;
-    if (!z.open(path, &why)) return fail(error, QStringLiteral("%1 cannot be opened as an Excel file: %2.").arg(file, why));
-    if (!z.contains(QStringLiteral("xl/workbook.xml"))) return fail(error, other);
+    if (!csv && !z.open(path, &why)) return fail(error, QStringLiteral("%1 cannot be opened as an Excel file: %2.").arg(file, why));
+    if (!csv && !z.contains(QStringLiteral("xl/workbook.xml"))) return fail(error, other);
 
     // the sheets in the workbook's order: name and part
     QHash<QString, QString> target;
     QVector<QPair<QString, QString>> sheets;
-    {
+    if (!csv) {
         Tags rel, book;
         rel.on = [&](const QByteArray &t, const QByteArray &a, bool, const QByteArray &) {
             if (t == "Relationship") {
@@ -343,7 +383,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             return fail(error, QStringLiteral("%1: workbook damaged (%2). Export again.").arg(file, why));
     }
     Strings ss;
-    if (z.contains(QStringLiteral("xl/sharedStrings.xml"))) {
+    if (!csv && z.contains(QStringLiteral("xl/sharedStrings.xml"))) {
         Tags t;
         bool phonetic = false;
         t.on = [&](const QByteArray &tag, const QByteArray &, bool self, const QByteArray &before) {
@@ -358,7 +398,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     }
 
     QVector<bool> times;   // the cell styles that show a time
-    if (z.contains(QStringLiteral("xl/styles.xml"))) {
+    if (!csv && z.contains(QStringLiteral("xl/styles.xml"))) {
         QHash<int, bool> formats{{18, true}, {19, true}, {20, true}, {21, true}, {45, true}, {46, true}, {47, true}};   // Excel's own
         bool in = false;
         Tags t;
@@ -408,7 +448,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             }, &why, &stopped))
             return fail(error, QStringLiteral("%1: %2.").arg(file, why));
     }
-    out->instrument = QStringLiteral("Neware BTS (Excel export)");
+    out->instrument = csv ? QStringLiteral("Neware BTS (CSV export)") : QStringLiteral("Neware BTS (Excel export)");
+    if (csv) sheets = {{file, path}};   // the records only: no unit or test sheet
     if (const QList<QByteArray> d = about.value("device").split('-'); d.size() >= 3)
         out->channel = QStringLiteral("Unit %1 · channel %2-%3").arg(QString::fromUtf8(d[0]), QString::fromUtf8(d[1]), QString::fromUtf8(d[2]));
     out->barcode = text("barcode");
@@ -448,7 +489,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             return false;
         };
         const char *const unreadable = "no number that can be read for certain";
-        const bool ok = sheetRows(z, s.second, ss, times, [&](const Cells &c) {
+        const std::function<bool(const Cells &)> onRow = [&](const Cells &c) {
             if (first) {
                 first = false;
                 for (int q = 0; q < Columns; ++q) cols[q].k = -1;
@@ -542,7 +583,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
                 minI = std::min(minI, std::pow(10.0, dot < 0 ? 0 : -double(ci.size() - dot - 1)) * cols[Current].factor);
             }
             return true;
-        }, &why, &stopped);
+        };
+        const bool ok = csv ? csvRows(path, onRow, &why, &stopped) : sheetRows(z, s.second, ss, times, onRow, &why, &stopped);
         if (!problem.isEmpty()) return fail(error, QStringLiteral("%1: %2.").arg(file, problem));
         if (!ok) return fail(error, QStringLiteral("%1: %2.").arg(file, why));
         if (stopped && !recordSheet.isEmpty() && s.first.startsWith(recordSheet) && further.match(s.first.mid(recordSheet.size())).hasMatch())
@@ -722,5 +764,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     }
     return true;
 }
+
+bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) { return readRecords(path, out, error, false); }
+bool readNewareCsv(const QString &path, CyclerData *out, QString *error) { return readRecords(path, out, error, true); }
 
 }  // namespace echem

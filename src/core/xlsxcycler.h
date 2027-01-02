@@ -13,4 +13,12 @@ namespace echem {
 
 bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error);
 
+// The CSV export of the same records: one heading row with the record sheet's columns ("DataPoint", "Cycle Index", "Step
+// Index", "Step Type", "Time", "Total Time", "Current(mA)", "Voltage(V)", "Capacity(mAh)", "Energy(Wh)", "Date", ...), read
+// with the same rules (no unit or test sheet: no active mass from the file). Layout as read by the open-source readers
+// PyProBE (https://github.com/ImperialCollegeLondon/PyProBE/blob/main/pyprobe/cyclers/neware.py: the same columns from
+// .csv as from the record sheet of .xlsx) and navani (https://github.com/be-smith/navani/blob/main/src/navani/neware.py:
+// the record sheet's columns).
+bool readNewareCsv(const QString &path, CyclerData *out, QString *error);
+
 }  // namespace echem

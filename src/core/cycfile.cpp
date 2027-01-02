@@ -344,9 +344,15 @@ bool readCyclerFile(const QString &path, CyclerData *out, QString *error) {
     const QString s = QFileInfo(path).suffix().toLower();
     if (s == QLatin1String("nda") || s == QLatin1String("ndax")) return readNeware(path, out, error);
     if (s == QLatin1String("xlsx")) return readCyclerXlsx(path, out, error);
-    if (s == QLatin1String("csv")) return readCyclerCsv(path, out, error);
+    if (s == QLatin1String("csv")) {   // ours, or the CSV export of Neware BTS
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly) && !f.peek(64).startsWith(kMagic) && !f.peek(64).startsWith(QByteArray("\xef\xbb\xbf") + kMagic) &&
+            !f.peek(64).startsWith("\xff\xfe"))   // (UTF-16: an editor's copy of ours)
+            return readNewareCsv(path, out, error);
+        return readCyclerCsv(path, out, error);
+    }
     if (s == QLatin1String("ndc")) return readNdcFile(path, out, error);
-    if (error) *error = QStringLiteral("%1: not a cycler file this program reads (.nda, .ndax, .xlsx, .ndc, .csv).").arg(QFileInfo(path).fileName());
+    if (error) *error = QStringLiteral("%1: not a cycler file this program reads (.nda, .ndax, .xlsx, .ndc, .csv of LibreCycler or Neware BTS).").arg(QFileInfo(path).fileName());
     return false;
 }
 
