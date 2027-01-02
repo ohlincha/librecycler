@@ -347,7 +347,7 @@ private slots:
         CyclerData b;
         QVERIFY(readCyclerCsv(put(QStringLiteral("gap2.csv"), text), &b, &e));
         QVERIFY(b.started.isValid());
-        QCOMPARE(b.started.toUTC(), QDateTime(QDate(2026, 3, 28), QTime(21, 0), QTimeZone::UTC));
+        QCOMPARE(b.started.toUTC(), QDateTime(QDate(2026, 3, 28), QTime(21, 0), QTimeZone::utc()));
         QCOMPARE(b.started.toString(QStringLiteral("HH:mm")), QStringLiteral("02:30"));
         if (tz.isNull()) qunsetenv("TZ");
         else qputenv("TZ", tz);
