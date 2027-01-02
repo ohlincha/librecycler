@@ -148,7 +148,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         const QStringList p = line.split(QLatin1Char(','));
         bool whole[3] = {};
         const int cycle = p.value(0).toInt(&whole[0]), step = p.value(1).toInt(&whole[1]), count = p.value(2).toInt(&whole[2]);
-        if (p.size() < 12 || !whole[0] || !whole[1] || !whole[2] || p[3] != kindCode(kindFrom(p[3]))) {
+        if (p.size() < 12 || !whole[0] || !whole[1] || !whole[2] || cycle < 0 || step < 0 || count < 0 || p[3] != kindCode(kindFrom(p[3]))) {
             ++unreadable;
             continue;
         }

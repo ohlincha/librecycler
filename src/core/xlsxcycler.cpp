@@ -417,7 +417,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     out->nominalAh = withUnit(about.value("nominal capacity"), {{"mAh", 1e-3}, {"Ah", 1}});
     for (const char *k : {"active material", "nominal capacity"})   // given, but not read: said, not passed over
         if (const QString v = text(k); !v.isEmpty() && (k[0] == 'a' ? out->activeMassG : out->nominalAh) <= 0 &&
-                                        QString(v).remove(QRegularExpression(QStringLiteral("[^1-9]"))).size() > 0)   // (0 mg: none entered)
+                                        !v.contains(QRegularExpression(QStringLiteral("^\\s*0+(?:[.,]0*)?\\s*\\S{0,3}\\s*$"))))   // (0 mg: none entered)
             out->assumptions << QStringLiteral("%1 \"%2\" not read.").arg(k[0] == 'a' ? QStringLiteral("Active mass") : QStringLiteral("Nominal capacity"), v);
 
     // the records, from every sheet that has them (a long test continues on a further sheet)
@@ -427,7 +427,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
                                                "capacity", "energy", "spec. cap.", "spec. energy", "date", "datapoint",
                                                "charge capacity", "discharge capacity", "charge energy", "discharge energy", "temperature", "humidity"};
     // LibreCycler's own export: "Time" is the test's time, "Step time" the step's; charge and discharge in columns of their own
-    bool own = false, noPoint = false, zeroRuns = false;
+    bool own = false, noPoint = false, zeroRuns = false, anyPoint = false;
+    QVector<double> ownQc, ownQd, ownEc, ownEd;   // our own export: charge and discharge as written
     Column cols[Columns];
     QVector<double> spec, specE, qAh, eWh, given;   // given: the total time as it stands in the file
     QVector<int> rowOf;
@@ -454,7 +455,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
                 QVector<Head> heads;
                 for (const QByteArray &x : c) heads << headOf(x);
                 const auto has = [&](const char *n) { return std::any_of(heads.cbegin(), heads.cend(), [&](const Head &h) { return h.name == n; }); };
-                own = has("step time") && has("charge capacity") && has("discharge capacity") && !has("capacity") && !has("total time");
+                own = has("step time") && has("charge capacity") && has("discharge capacity") && !has("capacity") && !has("total time") &&
+                      has("cycle") && !has("cycle index") && !has("step index");   // (the vendor's sheets say "Cycle Index")
                 for (int k = 0; k < c.size(); ++k) {
                     const Head &h = heads[k];
                     for (int q = 0; q < Columns; ++q) {
@@ -504,9 +506,9 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             noCycle += cols[Cycle].k < 0;
             // (cycle 0: joined to cycle 1 as before where it holds no charge or discharge; else all are counted on by one, below)
             const int cyc = std::isnan(x[Cycle]) ? 1 : int(x[Cycle]), step = std::isnan(x[Step]) ? 0 : int(x[Step]);
-            zeroRuns = zeroRuns || (cyc == 0 && runs);
+            zeroRuns = zeroRuns || (cyc == 0 && (runs || i != 0));   // (a pulse or other step with current counts too)
             // a new run of a step: another number or cycle, or its time starts again
-            if (out->v.isEmpty() || step != prevStep || cyc != prevCycle || st < prevT || kind != out->kind.last()) ++count;
+            if (out->v.isEmpty() || step != prevStep || std::max(1, cyc) != std::max(1, prevCycle) || st < prevT || kind != out->kind.last()) ++count;
             prevStep = step, prevCycle = cyc, prevT = st;
             given << x[Total];
             rowOf << c.row;
@@ -520,6 +522,10 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             if (own && cols[Temp].k >= 0) out->temp << x[Temp];
             if (own && cols[Humid].k >= 0) out->humidity << x[Humid];
             qAh << std::abs(x[Capacity]);
+            if (own) {   // kept apart: a pulse has both
+                const auto a = [](double w) { return std::isnan(w) ? 0.0 : std::abs(w); };
+                ownQc << a(x[ChgCap]), ownQd << a(x[DchgCap]), ownEc << a(x[ChgEnergy]), ownEd << a(x[DchgEnergy]);
+            }
             eWh << std::abs(x[Energy]);
             spec << std::abs(x[Spec]);
             specE << std::abs(x[SpecEnergy]);
@@ -527,7 +533,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             const QDateTime when = dateOf(date);
             noDate += !date.isEmpty() && !when.isValid();
             out->atMs << (when.isValid() ? when.toMSecsSinceEpoch() : 0);
-            out->seq << cell(Point).toLongLong();
+            out->seq << (cols[Point].k >= 0 ? cell(Point).toLongLong() : out->seq.isEmpty() ? 1 : out->seq.last() + 1);   // (a sheet without it: counted on)
+            anyPoint = anyPoint || cols[Point].k >= 0;
             const QByteArray ci = cell(Current).trimmed().replace(',', '.');
             if (!ci.contains('e') && !ci.contains('E')) {
                 const qsizetype dot = ci.indexOf('.');
@@ -544,7 +551,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     if (!n) return fail(error, other);
     for (int &c : out->cycle) c = zeroRuns ? c + 1 : std::max(1, c);
     if (zeroRuns) out->assumptions << QStringLiteral("Cycles counted from 0 in the file: shown from 1.");
-    if (noPoint) out->seq.clear();   // (no record numbers: not all 0)
+    if (noPoint && !anyPoint) out->seq.clear();   // (no record numbers anywhere: not all 0)
     if (out->temp.size() != n) out->temp.clear();
     if (out->humidity.size() != n) out->humidity.clear();
     // one decision for the whole sheet: 0,50 in one column makes 3,600 in another certain, if no number has a decimal point
@@ -653,11 +660,18 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
         const double e = useSpec && std::isfinite(specE[k]) ? specE[k] * mass * 1e-3 : std::isfinite(eWh[k]) ? eWh[k] : 0;
         const bool chg = isCharge(out->kind[k]) || (!isDischarge(out->kind[k]) && out->i[k] > 0);
         const bool dis = isDischarge(out->kind[k]) || (!isCharge(out->kind[k]) && out->i[k] < 0);
-        out->qCharge << (chg ? q : 0);
-        out->qDischarge << (dis ? q : 0);
-        noEnergy += (chg || dis) && !(useSpec && std::isfinite(specE[k])) && !std::isfinite(eWh[k]);
-        out->eCharge << (chg ? e : 0);
-        out->eDischarge << (dis ? e : 0);
+        if (own && k < ownQc.size() && !(useSpec && std::isfinite(spec[k]))) {   // our own export: both counters as written
+            out->qCharge << ownQc[k];
+            out->qDischarge << ownQd[k];
+            out->eCharge << ownEc[k];
+            out->eDischarge << ownEd[k];
+        } else {
+            out->qCharge << (chg ? q : 0);
+            out->qDischarge << (dis ? q : 0);
+            noEnergy += (chg || dis) && !(useSpec && std::isfinite(specE[k])) && !std::isfinite(eWh[k]);
+            out->eCharge << (chg ? e : 0);
+            out->eDischarge << (dis ? e : 0);
+        }
         if (dis) out->i[k] = -std::abs(out->i[k]);   // some exports write the size only
         unknown += out->kind[k] == CycStep::Other;
     }

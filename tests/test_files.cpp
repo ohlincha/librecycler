@@ -218,6 +218,34 @@ private slots:
         QVERIFY(z.open(p, &e) && z.read(QStringLiteral("docProps/app.xml"), &app, &e));
         QVERIFY2(app.contains("<Application>LibreCycler "), app.constData());
     }
+    void codexCases() {   // review 01-02
+        // a pulse record with both counters: both come back as written
+        CyclerData d = sample(true, true);
+        d.tempPlace.clear();
+        const int k = d.size() / 2;
+        d.kind[k] = CycStep::Pulse;
+        d.i[k] = -0.01;
+        d.qCharge[k] = 2e-3;
+        d.qDischarge[k] = 1e-3;
+        CyclingInput in;
+        in.data = d;
+        in.massG = d.activeMassG;
+        CyclingDetail det;
+        cycling(in, &det);
+        const QString p = dir_.filePath("pulse.xlsx");
+        QString e;
+        QVERIFY2(writeCyclerXlsx(p, d, det, &e), qPrintable(e));
+        CyclerData back;
+        QVERIFY2(readCyclerXlsx(p, &back, &e), qPrintable(e));
+        QVERIFY(near(back.qCharge[k], 2e-3) && near(back.qDischarge[k], 1e-3));
+        // a negative cycle number: the row is left out
+        QByteArray b = bytes(write("neg.csv", sample(false, false)));
+        const qsizetype at = b.indexOf("\n1,", b.indexOf("Cycle,Step"));
+        QVERIFY(at > 0);
+        b.insert(at + 1, "-");
+        QVERIFY2(readCyclerCsv(put("neg.csv", b), &back, &e), qPrintable(e));
+        QCOMPARE(back.size(), sample(false, false).size() - 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFiles)
