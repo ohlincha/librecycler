@@ -1,6 +1,6 @@
 # Changes
 
-## Not released
+## 0.8.8 (2 January 2027)
 
 - Save as (LibreCycler record) keeps the weighing error, the kind of cell and the reference cycle; opening the record sets them again
   in the window. `librecycler-cli --summary` uses them unless `--mass-error`, `--cell` or the new `--reference formation|first|N` is given;
