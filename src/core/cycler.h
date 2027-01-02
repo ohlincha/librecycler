@@ -88,6 +88,14 @@ struct CyclerData {
     QVector<qint64> atMs;      // when each record was made, by the instrument's clock (ms since 1970, 0: unknown; empty if none)
     QVector<qint64> seq;       // the instrument's record number (empty if unknown; else one per record)
 
+    // the analysis settings kept with LibreCycler's own record (as set in the window when it was saved)
+    struct Saved {
+        double massErrorG = 0;   // error of the weighing, g (0: not given)
+        QString cell;            // "cathode", "anode" or "full" (empty: from the voltages)
+        int reference = 0;       // retention against: 0 after formation, -1 the first cycle, > 0 this cycle
+        bool any() const { return massErrorG > 0 || !cell.isEmpty() || reference != 0; }
+    } saved;
+
     bool hasTemperatures() const { return !temp.isEmpty() && temp.size() == v.size(); }
     // after reading a file: values no sensor measures become NaN; without any other the column goes
     void checkTemperatures();

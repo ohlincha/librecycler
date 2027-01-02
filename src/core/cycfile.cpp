@@ -8,8 +8,11 @@
 #include <QFile>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTextStream>
+#include <QTimeZone>
+#include <algorithm>
 #include <cmath>
 
 namespace echem {
@@ -39,6 +42,55 @@ const QStringList kColumns{QStringLiteral("Cycle"), QStringLiteral("Step"), QStr
                            QStringLiteral("Time (s)"), QStringLiteral("Step time (s)"), QStringLiteral("Voltage (V)"), QStringLiteral("Current (A)"),
                            QStringLiteral("Charge capacity (Ah)"), QStringLiteral("Discharge capacity (Ah)"), QStringLiteral("Charge energy (Wh)"),
                            QStringLiteral("Discharge energy (Wh)")};
+
+// Added in 0.8.8, in "# " lines only: 0.8.6 and 0.8.7 skip every "# " line whose key they do not know, anywhere in the
+// file, and take a 13th column as the temperature, so nothing new may stand in a column.
+const char *kSeqKey = "record numbers";                       // the instrument's record number of each row
+const char *kClockKey = "record clock (ms since 1970, UTC)";  // each row's time by the instrument's clock
+const char *kOffsetKey = "UTC offset";                        // of "started" (none: local time)
+constexpr int kPerLine = 200;                                 // runs per line
+constexpr qint64 kMaxRows = 100000000;                        // a run longer than this is a damaged file
+
+// a whole-number series as runs: the first value, then each difference with how often it repeats ("1 +1*499")
+QStringList runsOf(const QVector<qint64> &x) {
+    QStringList t;
+    if (x.isEmpty()) return t;
+    t << QString::number(x[0]);
+    for (qsizetype k = 1; k < x.size();) {
+        const qint64 d = x[k] - x[k - 1];
+        qsizetype n = 1;
+        while (k + n < x.size() && x[k + n] - x[k + n - 1] == d) ++n;
+        t << (d >= 0 ? QStringLiteral("+") : QString()) + QString::number(d) + (n > 1 ? QStringLiteral("*%1").arg(n) : QString());
+        k += n;
+    }
+    return t;
+}
+bool fromRuns(const QStringList &t, QVector<qint64> *x) {
+    x->clear();
+    bool ok = !t.isEmpty();
+    for (int k = 0; ok && k < t.size(); ++k) {
+        if (k == 0) { *x << t[0].toLongLong(&ok); continue; }
+        const QString d = t[k].section(QLatin1Char('*'), 0, 0), n = t[k].section(QLatin1Char('*'), 1);
+        const qint64 step = d.toLongLong(&ok);
+        qint64 times = 1;
+        if (ok && !n.isEmpty()) times = n.toLongLong(&ok);
+        ok = ok && times >= 1 && x->size() + times <= kMaxRows && (d.startsWith(QLatin1Char('+')) || d.startsWith(QLatin1Char('-')));
+        for (qint64 j = 0; ok && j < times; ++j) *x << x->last() + step;
+    }
+    if (!ok) x->clear();
+    return ok;
+}
+QString offsetText(int s) {
+    const int a = std::abs(s);
+    return QStringLiteral("%1%2:%3").arg(s < 0 ? '-' : '+').arg(a / 3600, 2, 10, QLatin1Char('0')).arg(a / 60 % 60, 2, 10, QLatin1Char('0'));
+}
+bool offsetFrom(const QString &v, int *s) {
+    static const QRegularExpression re(QStringLiteral("^([+-])(\\d{2}):(\\d{2})$"));
+    const auto m = re.match(v.trimmed());
+    if (!m.hasMatch() || m.captured(2).toInt() > 14 || m.captured(3).toInt() > 59) return false;
+    *s = (m.captured(1) == QLatin1String("-") ? -1 : 1) * (m.captured(2).toInt() * 3600 + m.captured(3).toInt() * 60);
+    return true;
+}
 }  // namespace
 
 bool writeCyclerCsv(const QString &path, const CyclerData &d, QString *error) {
@@ -57,15 +109,27 @@ bool writeCyclerCsv(const QString &path, const CyclerData &d, QString *error) {
     meta("instrument", d.instrument);
     meta("channel", d.channel);
     meta("test", d.testId > 0 ? QString::number(d.testId) : QString());
-    meta("started", d.started.isValid() ? d.started.toString(Qt::ISODate) : QString());
+    // the clock time as the instrument showed it (as before, so older versions read the same), its offset apart
+    meta("started", d.started.isValid() ? d.started.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss")) : QString());
+    meta(kOffsetKey, d.started.isValid() ? offsetText(d.started.offsetFromUtc()) : QString());
     meta("active mass (g)", d.activeMassG > 0 ? num(d.activeMassG) : QString());
     meta("nominal capacity (Ah)", d.nominalAh > 0 ? num(d.nominalAh) : QString());
     meta("remarks", d.remarks);
+    meta("mass error (g)", d.saved.massErrorG > 0 ? num(d.saved.massErrorG) : QString());
+    meta("cell kind", d.saved.cell);
+    meta("reference cycle", d.saved.reference < 0 ? QStringLiteral("first") : d.saved.reference > 0 ? QString::number(d.saved.reference) : QString());
     if (d.temp.size() == d.size()) meta("temperature measured", d.tempPlace == QLatin1String("cell") ? QStringLiteral("at the cell") : d.tempPlace);
     if (d.temp.size() == d.size()) meta("thermometer", d.tempSensor);
     const bool temp = d.temp.size() == d.size();
     const bool humidity = d.humidity.size() == d.size();
     if (humidity) meta("humidity measured", d.humidityFrom);
+    auto series = [&](const char *key, const QVector<qint64> &x) {   // one per row, in lines of kPerLine runs
+        if (x.size() != d.size() || std::all_of(x.cbegin(), x.cend(), [](qint64 v) { return v == 0; })) return;
+        const QStringList t = runsOf(x);
+        for (qsizetype k = 0; k < t.size(); k += kPerLine) meta(key, t.mid(k, kPerLine).join(QLatin1Char(' ')));
+    };
+    series(kSeqKey, d.seq);
+    series(kClockKey, d.atMs);
     o << kColumns.join(QLatin1Char(','))
       << (temp ? ",Temperature (°C)" : "") << (humidity ? ",Humidity (%RH)" : "") << "\n";
     for (int k = 0; k < d.size(); ++k) {
@@ -108,8 +172,11 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         if (error) *error = QStringLiteral("%1 is not a LibreCycler record.").arg(QFileInfo(path).fileName());
         return false;
     }
-    QStringList cols;
-    int humidity = -1, unreadable = 0;
+    QStringList cols, seqRuns, clockRuns;
+    int humidity = -1, unreadable = 0, offset = 0;
+    bool hasOffset = false, badSaved = false;
+    QVector<int> rowOf;   // of each record kept: its row among the file's rows (for the record numbers and clock)
+    int rows = 0;
     while (!in.atEnd()) {
         line = in.readLine();
         if (line.startsWith(QLatin1String("# "))) {
@@ -125,6 +192,25 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
             else if (k == QLatin1String("thermometer")) d.tempSensor = v;
             else if (k == QLatin1String("humidity measured")) d.humidityFrom = v;
             else if (k == QLatin1String("remarks")) d.remarks = v;
+            else if (k == QLatin1String(kOffsetKey)) badSaved |= !(hasOffset = offsetFrom(v, &offset));
+            else if (k == QLatin1String(kSeqKey)) seqRuns << v.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            else if (k == QLatin1String(kClockKey)) clockRuns << v.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            else if (k == QLatin1String("mass error (g)")) {
+                bool ok = false;
+                const double g = v.toDouble(&ok);
+                if (ok && g > 0 && g < 1) d.saved.massErrorG = g;
+                else badSaved = true;
+            } else if (k == QLatin1String("cell kind")) {
+                const QString w = v.trimmed().toLower();
+                if (w == QLatin1String("cathode") || w == QLatin1String("anode") || w == QLatin1String("full")) d.saved.cell = w;
+                else badSaved = true;
+            } else if (k == QLatin1String("reference cycle")) {
+                bool ok = false;
+                const int c = v.trimmed().toInt(&ok);
+                if (v.trimmed() == QLatin1String("first")) d.saved.reference = -1;
+                else if (ok && c > 0) d.saved.reference = c;
+                else badSaved = true;
+            }
             continue;
         }
         if (cols.isEmpty()) {
@@ -141,6 +227,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
             continue;
         }
         if (line.isEmpty()) continue;
+        const int row = rows++;
         if (cut && in.atEnd()) {
             d.assumptions << QStringLiteral("The file is cut short: its last row is left out.");
             break;
@@ -157,6 +244,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
             const double x = p[c].toDouble(&ok);
             return ok ? x : kNaN;
         };
+        rowOf << row;
         d.cycle << cycle;
         d.step << step;
         d.stepCount << count;
@@ -173,6 +261,21 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         if (humidity >= 12 && p.size() > humidity) d.humidity << dbl(humidity);
     }
     if (unreadable) d.assumptions << QStringLiteral("%1 rows could not be read: left out.").arg(unreadable);
+    // record numbers and clock: one per row of the file, kept for the rows read
+    auto perRow = [&](const QStringList &runs, QVector<qint64> *to, const QString &what) {
+        if (runs.isEmpty()) return;
+        QVector<qint64> all;
+        if (!fromRuns(runs, &all) || all.size() != rows) {
+            d.assumptions << QStringLiteral("%1 do not fit the rows: left out.").arg(what);
+            return;
+        }
+        for (int r : rowOf) *to << all[r];
+    };
+    perRow(seqRuns, &d.seq, QStringLiteral("Record numbers"));
+    perRow(clockRuns, &d.atMs, QStringLiteral("Record clock times"));
+    if (d.started.isValid() && hasOffset)   // without an offset: local time, as before
+        d.started = QDateTime(d.started.date(), d.started.time(), QTimeZone(offset));
+    if (badSaved) d.assumptions << QStringLiteral("A saved setting could not be read: left out.");
     if (d.temp.size() != d.size()) d.temp.clear();
     if (d.humidity.size() != d.size()) d.humidity.clear();
     d.checkTemperatures();
