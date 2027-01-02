@@ -1,9 +1,9 @@
 # Changes
 
-## Not released
+## 0.8.6
 
 - LibreCycler's own Excel export opens again, with the cell, start, active mass, temperatures and every record; it was refused
-  ("no capacity in Ah or mAh"). The workbook names LibreCycler as the program that wrote it (it said DTA Converter).
+  ("no capacity in Ah or mAh"); a pulse keeps its charge and its discharge apart. The workbook names LibreCycler as the program that wrote it (it said DTA Converter).
 - Save as (LibreCycler record) keeps the active mass typed in the window; it was left out, so the reopened test had no mAh/g.
 - A LibreCycler record cut short (no line end at the end) leaves its last row out, with a note; a cut value was read as it stood.
 - A LibreCycler record whose columns were moved or removed by another program is refused, naming the column; rows whose
