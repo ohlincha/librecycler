@@ -19,18 +19,29 @@ using namespace echem;
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    QStringList args = app.arguments().mid(1);
-    const bool cycles = args.removeAll(QStringLiteral("--cycles")) > 0;
-    const bool records = args.removeAll(QStringLiteral("--records")) > 0;
+    // every option is read and checked before a file is opened: --mass without its value (at the end or before
+    // another option), given twice, or not a number above 0 stops with exit 2
+    const QStringList given = app.arguments().mid(1);
+    QStringList args;   // the files
+    bool cycles = false, records = false, massGiven = false;
     double mass = 0;
-    const int mi = int(args.indexOf(QStringLiteral("--mass")));
-    if (mi >= 0) {   // a value that is not a number stops here (it was read as 0: the file's mass, without a word)
-        QString why = QStringLiteral("--mass: the value is missing");
-        if (mi + 1 >= args.size() || !clinum::positive(QStringLiteral("--mass"), args[mi + 1], &mass, &why)) {
-            QTextStream(stderr) << why << "\n";
+    for (int k = 0; k < given.size(); ++k) {
+        const QString &a = given[k];
+        if (a == QLatin1String("--cycles")) cycles = true;
+        else if (a == QLatin1String("--records")) records = true;
+        else if (a == QLatin1String("--mass")) {   // a value that is not a number stops here (it was read as 0: the file's mass)
+            QString why = QStringLiteral("--mass: the value is missing");
+            if (massGiven) why = QStringLiteral("--mass: given twice");
+            if (massGiven || k + 1 >= given.size() || given[k + 1].startsWith(QLatin1String("--"))
+                || !clinum::positive(QStringLiteral("--mass"), given[k + 1], &mass, &why)) {
+                QTextStream(stderr) << why << "\n";
+                return 2;
+            }
+            massGiven = true, ++k;
+        } else if (a.startsWith(QLatin1String("--"))) {
+            QTextStream(stderr) << "unknown option " << a << "\n";
             return 2;
-        }
-        args.remove(mi, 2);
+        } else args << a;
     }
     QTextStream out(stdout);
     if (args.isEmpty()) {

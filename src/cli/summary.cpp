@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QTextStream>
 
+#include <cmath>
 #include <cstdio>
 
 using namespace echem;
@@ -62,7 +63,7 @@ int summaryCommand(QStringList args) {
     CyclingInput common;
     bool compare = false, json = false, csv = false;
     QVector<QPair<QString, QString>> groups;
-    QStringList files;
+    QStringList files, once;
     for (int k = 0; k < args.size(); ++k) {
         const QString a = args[k];
         const auto wrong = [&](const QString &why) { err << why << "\n" << "librecycler-cli --help lists the options.\n"; return 2; };
@@ -71,7 +72,10 @@ int summaryCommand(QStringList args) {
         else if (a == QLatin1String("--json")) json = true;
         else if (a == QLatin1String("--csv")) csv = true;
         else if (a == QLatin1String("--group") || a == QLatin1String("--cell") || a == QLatin1String("--mass") || a == QLatin1String("--mass-error")) {
-            if (k + 1 >= args.size()) return wrong(a + QStringLiteral(" needs a value."));
+            // a value that is another option is none; --cell, --mass, --mass-error once only (--group: a list)
+            if (k + 1 >= args.size() || args[k + 1].startsWith(QLatin1String("--"))) return wrong(a + QStringLiteral(" needs a value."));
+            if (a != QLatin1String("--group") && !once.contains(a)) once << a;
+            else if (a != QLatin1String("--group")) return wrong(a + QStringLiteral(" is given twice."));
             const QString v = args[++k];
             bool ok = true;
             if (a == QLatin1String("--cell")) ok = (common.kind = cellKindFrom(v)) != CellKind::Auto;
@@ -79,7 +83,9 @@ int summaryCommand(QStringList args) {
                 double mg = 0;
                 QString why;
                 if (!clinum::positive(a, v, &mg, &why)) return wrong(why);
-                (a == QLatin1String("--mass") ? common.massG : common.massErrorG) = mg / 1e3;
+                const double g = mg / 1e3;   // a value so small that it is 0 in grams would mean "the file's mass"
+                if (!(g > 0) || !std::isnormal(g)) return wrong(QStringLiteral("%1: %2 mg is too small").arg(a, v));
+                (a == QLatin1String("--mass") ? common.massG : common.massErrorG) = g;
             }
             else if ((ok = v.contains(QLatin1Char('=')))) groups << qMakePair(v.section(QLatin1Char('='), 0, 0), v.section(QLatin1Char('='), 1));
             if (!ok) return wrong(QStringLiteral("%1 does not take \"%2\".").arg(a, v));

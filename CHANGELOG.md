@@ -4,7 +4,9 @@
 
 - Command line: `--mass` and `--mass-error` (librecycler-cli, cyclecheck) take a point or one comma as the decimal
   sign (`--mass 0,005`). A value that is not a number (`1,234.5`, `1,2,3`, a word) stops with a message naming the
-  option (exit 2); cyclecheck read it as 0 and used the file's mass without a word.
+  option (exit 2); cyclecheck read it as 0 and used the file's mass without a word. So does an option without its
+  value (also before another option), `--mass`, `--mass-error` or `--cell` given twice, a mass so small it is 0 in
+  grams, and an unknown option of cyclecheck, all before a file is read.
 
 ## 0.8.6
 

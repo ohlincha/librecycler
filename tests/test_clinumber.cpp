@@ -95,6 +95,14 @@ private slots:
             QVERIFY2(bad.err.contains("--mass"), qPrintable(v + ": " + bad.err));
             QVERIFY(bad.out.isEmpty());
         }
+        // a missing value, a second --mass: stop before any file is read, nothing on stdout
+        for (const QStringList &a : {QStringList{"--mass", "0.005", "--mass", "abc", f}, QStringList{"--mass", "--cycles", "5", f},
+                                     QStringList{f, "--mass"}, QStringList{"--mass", "-0,5", f}}) {
+            const Run bad = run(CYCLECHECK, a);
+            QVERIFY2(bad.code == 2 && bad.err.contains("--mass") && bad.out.isEmpty(), qPrintable(a.join(' ') + ": " + bad.err));
+        }
+        const Run flags = run(CYCLECHECK, {"--cycles", "--mass", "0,005", f});   // flags still work beside --mass
+        QCOMPARE(flags.code, 0);
     }
 #ifdef CYCLER_CLI
     void summaryMass() {
@@ -107,6 +115,17 @@ private slots:
         const Run bad = run(CYCLER_CLI, {"--summary", "--mass", "1,2,3", f});
         QCOMPARE(bad.code, 2);
         QVERIFY2(bad.err.contains("--mass") && bad.err.contains("1,2,3"), qPrintable(bad.err));
+        // 0 after mg -> g would be "the file's mass"; missing values; given twice
+        const QVector<QPair<QString, QStringList>> refused{
+            {"--mass", {"--summary", "--mass", "1e-321", f}}, {"--mass-error", {"--summary", "--mass-error", "1e-321", f}},
+            {"--mass", {"--summary", "--mass", "--json", f}}, {"--mass-error", {"--summary", f, "--mass-error"}},
+            {"--mass", {"--summary", "--mass", "5", "--mass", "6", f}}, {"--cell", {"--summary", "--cell", "full", "--cell", "anode", f}}};
+        for (const auto &c : refused) {
+            const Run r = run(CYCLER_CLI, c.second);
+            QVERIFY2(r.code == 2 && r.out.isEmpty() && r.err.contains(c.first), qPrintable(c.second.join(' ') + ": " + r.err));
+        }
+        const Run groups = run(CYCLER_CLI, {"--summary", "--group", "A=sim", "--group", "B=x", f});   // --group is a list
+        QCOMPARE(groups.code, 0);
     }
 #endif
 };
