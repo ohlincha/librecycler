@@ -9,7 +9,7 @@
 - The LibreCycler record keeps the cycler's record numbers and each record's clock time, and the start with its UTC offset (a record
   without one is local time, as before; the start is read as that clock time at that offset, whatever the computer's own zone).
   The start is written as 0.8.6 wrote it (a "Z" or "+hh:mm" it had is kept). Damaged record-number lines are left out with a note. All of it stands in "# " lines that 0.8.6 and 0.8.7 pass over: they read the new record exactly
-  as before (checked with the 0.8.6 reader, `tools/check-old-reader.sh` and a test).
+  as before (checked with a 0.8.6 build and a test).
 - Neware BTS's CSV export opens (File ▸ Open, `open`, `--summary`): the record sheet's columns in a text file, with comma, semicolon
   or tab (counted outside quotes), read like the Excel export; a quoted cell may hold separators or line ends; it has no active mass. Layout as read by PyProBE
   (https://github.com/ImperialCollegeLondon/PyProBE/blob/main/pyprobe/cyclers/neware.py) and navani
