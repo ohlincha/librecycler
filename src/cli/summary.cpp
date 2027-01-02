@@ -126,13 +126,7 @@ int summaryCommand(QStringList args) {
         if (!once.contains(QStringLiteral("--cell")) && !saved.cell.isEmpty()) in.kind = cellKindFrom(saved.cell);
         const int ref = once.contains(QStringLiteral("--reference")) ? reference : saved.reference;
         CompareCell cell;
-        in.referenceCycle = std::max(ref, 0);
-        Result r = cycling(in, &cell.det);
-        if (ref < 0) {   // the first complete cycle, as in the window
-            for (const CycleRow &row : cell.det.rows)
-                if (row.complete) { in.referenceCycle = row.cycle; break; }
-            if (in.referenceCycle > 0) cell.det = {}, r = cycling(in, &cell.det);
-        }
+        const Result r = cyclingAgainst(in, ref, &cell.det);   // as in the window
         cell.name = name, cell.massG = cell.det.massG, cell.nominalAh = in.data.nominalAh;
         if (cell.det.first.cycle) cells << cell, names << name;
         if (json) {

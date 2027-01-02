@@ -382,6 +382,25 @@ static QVector<int> offTrend(const QVector<double> &x, const QVector<double> &y)
     return cycles;
 }
 
+Result cyclingAgainst(CyclingInput in, int reference, CyclingDetail *detail) {
+    CyclingDetail own;
+    if (!detail) detail = &own;
+    *detail = {};
+    in.referenceCycle = std::max(reference, 0);
+    Result r = cycling(in, detail);
+    if (reference < 0) {   // the first complete cycle, found by an analysis of the whole file
+        int first = 0;
+        for (const CycleRow &row : detail->rows)
+            if (row.complete) { first = row.cycle; break; }
+        if (first > 0) {
+            in.referenceCycle = first;
+            *detail = {};
+            r = cycling(in, detail);
+        }
+    }
+    return r;
+}
+
 Result cycling(const CyclingInput &in, CyclingDetail *detail) {
     Result r;
     CyclingDetail det;

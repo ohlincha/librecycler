@@ -26,6 +26,33 @@ class TestCliNumber : public QObject {
         p.waitForFinished(60000);
         return {p.exitCode(), QString::fromUtf8(p.readAllStandardOutput()), QString::fromUtf8(p.readAllStandardError())};
     }
+    // cycles 5 to 8, each rest, charge, discharge at 1 mA; the first at 70 % efficiency, the others at 99 %; "first" saved
+    static CyclerData fromCycleFive() {
+        CyclerData d;
+        d.instrument = QStringLiteral("Simulated cycler");
+        d.saved.reference = -1;
+        int count = 0;
+        double t = 0;
+        for (int c = 5; c <= 8; ++c) {
+            const double ce = c == 5 ? 0.70 : 0.99;
+            for (int s = 0; s < 3; ++s) {
+                const CycStep kinds[] = {CycStep::Rest, CycStep::CcCharge, CycStep::CcDischarge};
+                ++count;
+                for (int k = 0; k < 6; ++k) {
+                    const double f = k / 5.0;
+                    const bool chg = s == 1, dis = s == 2;
+                    d.cycle << c, d.step << s + 1, d.stepCount << count, d.kind << kinds[s];
+                    d.t << t, d.stepT << 60.0 * k;
+                    d.v << (dis ? 4.0 - 1.0 * f : chg ? 3.0 + 1.0 * f : 3.5);
+                    d.i << (dis ? -1e-3 : chg ? 1e-3 : 0);
+                    d.qCharge << (chg ? 1e-3 * f : 0), d.qDischarge << (dis ? ce * 1e-3 * f : 0);
+                    d.eCharge << (chg ? 3.5e-3 * f : 0), d.eDischarge << (dis ? ce * 3.4e-3 * f : 0);
+                    t += 60;
+                }
+            }
+        }
+        return d;
+    }
 private slots:
     void parse_data() {
         QTest::addColumn<QString>("text");
@@ -130,6 +157,19 @@ private slots:
         }
         const Run groups = run(CYCLER_CLI, {"--summary", "--group", "A=sim", "--group", "B=x", f});   // --group is a list
         QCOMPARE(groups.code, 0);
+    }
+    // "--reference first" (or "first" saved with the record) takes the first complete cycle, 5 here, as the window does
+    void summaryFirstCycle() {
+        QTemporaryDir dir;
+        const QString g = dir.filePath(QStringLiteral("first5.csv"));
+        QString err;
+        QVERIFY(writeCyclerCsv(g, fromCycleFive(), &err));
+        const auto ref = [&](const QStringList &a) {
+            const Run r = run(CYCLER_CLI, QStringList{"--summary", "--json"} + a + QStringList{g});
+            return QJsonDocument::fromJson(r.out.toUtf8()).object().value("files").toArray().at(0).toObject().value("reference_cycle").toInt();
+        };
+        QCOMPARE(ref({}), 5);
+        QCOMPARE(ref({"--reference", "first"}), 5);
     }
     // the settings saved with a record are used unless given; --reference like "set reference" in the window
     void summarySavedSettings() {

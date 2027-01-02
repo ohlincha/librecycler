@@ -96,7 +96,8 @@ if(LIBRECYCLER_GUI)   # the windows themselves (without a screen)
     endif()
     # one ctest entry for each test function: all in one took minutes
     foreach(part theStart simulatedCell themeInTheRunningWindow simulatedCycler cellNames nameStore namedFile excelExport temperatures
-                 temperatureLogEnds fitsTheScreen scheduleNotKnown commandsOfTheOverview driven cyclesDialog comparisonShowsWholeRows)
+                 temperatureLogEnds fitsTheScreen scheduleNotKnown commandsOfTheOverview driven cyclesDialog comparisonShowsWholeRows
+                 savedFirstCycleAsCommandLine)
       add_test(NAME ${name}_${part} COMMAND ${name} ${part})
       set_tests_properties(${name}_${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTEST_FUNCTION_TIMEOUT=1200000")   # ms; every width of the window on a slow computer
     endforeach()

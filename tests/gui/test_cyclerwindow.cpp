@@ -7,6 +7,7 @@
 #include "core/btslive.h"
 #include "core/cycfile.h"
 #include "core/cycleplan.h"
+#include "core/cycling.h"
 #include "cycler/cyclerwindow.h"
 #include "cycler/livedialog.h"
 #include "cycler/remote.h"
@@ -173,7 +174,59 @@ class CyclerWindowTest : public QObject {
 
     QTemporaryDir home_;
 
+    // cycles 5 to 8, each rest, charge, discharge at 1 mA; the first at 70 % efficiency, the others at 99 %; "first" saved
+    static CyclerData fromCycleFive() {
+        CyclerData d;
+        d.instrument = QStringLiteral("Simulated cycler");
+        d.saved.reference = -1;
+        int count = 0;
+        double t = 0;
+        for (int c = 5; c <= 8; ++c) {
+            const double ce = c == 5 ? 0.70 : 0.99;
+            for (int s = 0; s < 3; ++s) {
+                const CycStep kinds[] = {CycStep::Rest, CycStep::CcCharge, CycStep::CcDischarge};
+                ++count;
+                for (int k = 0; k < 6; ++k) {
+                    const double f = k / 5.0;
+                    const bool chg = s == 1, dis = s == 2;
+                    d.cycle << c, d.step << s + 1, d.stepCount << count, d.kind << kinds[s];
+                    d.t << t, d.stepT << 60.0 * k;
+                    d.v << (dis ? 4.0 - 1.0 * f : chg ? 3.0 + 1.0 * f : 3.5);
+                    d.i << (dis ? -1e-3 : chg ? 1e-3 : 0);
+                    d.qCharge << (chg ? 1e-3 * f : 0), d.qDischarge << (dis ? ce * 1e-3 * f : 0);
+                    d.eCharge << (chg ? 3.5e-3 * f : 0), d.eDischarge << (dis ? ce * 3.4e-3 * f : 0);
+                    t += 60;
+                }
+            }
+        }
+        return d;
+    }
+
 private slots:
+    // a record saved with "first cycle" opens with the first complete cycle (5, not the cycle after formation), the
+    // cycle the command line takes
+    void savedFirstCycleAsCommandLine() {
+        const CyclerData d = fromCycleFive();
+        CyclingInput in;
+        in.data = d;
+        CyclingDetail det;
+        cyclingAgainst(in, -1, &det);
+        QCOMPARE(det.referenceCycle, 5);
+        QString error;
+        const QString path = home_.filePath("first5.csv");
+        QVERIFY(writeCyclerCsv(path, d, &error));
+        CyclerWindow w;
+        w.show();
+        w.openFiles({path});
+        auto *run = qobject_cast<RunView *>(w.findChild<QTabWidget *>("runTabs")->widget(1));
+        QVERIFY(run);
+        QComboBox *ref = nullptr;
+        for (auto *c : run->findChildren<QComboBox *>())
+            if (c->accessibleName() == QStringLiteral("Retention reference cycle")) ref = c;
+        QVERIFY(ref);
+        QCOMPARE(ref->currentText(), QStringLiteral("First cycle (cycle 5)"));
+        QCOMPARE(run->exportData().saved.reference, -1);
+    }
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(home_.isValid());   // the runs are saved under Documents: not in the user's

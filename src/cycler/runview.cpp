@@ -411,7 +411,7 @@ RunView::RunView(const QString &name, bool live, QWidget *parent) : QWidget(pare
     copy_->setEnabled(false);
     auto *errorName = new QLabel(QStringLiteral("Weighing error"), this);
     summary->addWidget(errorName);
-    massError_ = decimal(this, 0, 1000, 0, QStringLiteral(" mg"));
+    massError_ = decimal(this, 0, kMaxMassErrorG * 1e3, 0, QStringLiteral(" mg"));
     massError_->setPrefix(QStringLiteral("± "));
     massError_->setSpecialValueText(QStringLiteral("± 0.1 mg (assumed)"));
     massError_->setToolTip(QStringLiteral("Error of the weighing. Not given: 0.1 mg is assumed. It goes into every mAh/g."));
@@ -793,21 +793,12 @@ void RunView::updateRecords(QTreeWidgetItem *item, int previousFirst) {
     while (item->childCount() > index) delete item->takeChild(index);
 }
 
-// 0: after formation (found by the analysis); otherwise the cycle typed or the first cycle
-int RunView::refValueFirst() const {
-    for (const CycleRow &row : det_.rows) if (row.complete) return row.cycle;
-    return firstCycle_ > 0 ? firstCycle_ : 1;
-}
-
-int RunView::refValue() const { return refMode_ >= 0 ? refMode_ : refValueFirst(); }
-
 void RunView::analyse() {
     CyclingInput in;
     in.data = data_;
     in.massG = mass_->value() / 1e3;
     in.massErrorG = massError_->value() / 1e3;
     in.kind = CellKind(kind_->currentIndex());
-    in.referenceCycle = refValue();
     in.running = unfinished_;
     det_ = {};
     tracks_.clear();
@@ -831,7 +822,7 @@ void RunView::analyse() {
         export_->setEnabled(false);
         return;
     }
-    result_ = cycling(in, &det_);
+    result_ = cyclingAgainst(in, refMode_, &det_);   // the reference cycle chosen exactly as the command line does
     // the box shows the cycle the choice came to; the list says how (not while a cycle number is being typed: a live
     // run analyses every second, 12-21)
     if (refSync_ || !refCycle_->lineEdit()->hasFocus()) {   // (never under the cursor of someone in the box)

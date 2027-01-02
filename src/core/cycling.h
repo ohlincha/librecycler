@@ -127,6 +127,9 @@ FirstCycle firstCycle(const CyclerData &d, const CyclingDetail &det, CellKind to
 void sayFirstCycle(const FirstCycle &f, double massG, Result *r);   // its values and its finding
 
 Result cycling(const CyclingInput &in, CyclingDetail *detail = nullptr);
+// retention against a choice as the window and the command line give it (one function for both): 0 after formation,
+// -1 the first complete cycle, > 0 this cycle; in.referenceCycle is set from it
+Result cyclingAgainst(CyclingInput in, int reference, CyclingDetail *detail);
 CyclingDetail::RateFit fitRateCapability(const QVector<CyclingDetail::RateLevel> &levels);
 
 bool hasCyclingColumns(const CyclerData &d);
