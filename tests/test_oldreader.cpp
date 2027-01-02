@@ -202,7 +202,7 @@ class TestOldReader : public QObject {
     }
 
 private slots:
-    // for tools/check-old-reader.sh: the sample record, written where LIBRECYCLER_SAMPLE_OUT says
+    // for a check with a 0.8.6 build: the sample record, written where LIBRECYCLER_SAMPLE_OUT says
     void writeSample() {
         const QString out = qEnvironmentVariable("LIBRECYCLER_SAMPLE_OUT");
         if (out.isEmpty()) QSKIP("LIBRECYCLER_SAMPLE_OUT not set");
