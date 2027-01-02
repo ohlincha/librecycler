@@ -455,19 +455,20 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
                 QVector<Head> heads;
                 for (const QByteArray &x : c) heads << headOf(x);
                 const auto has = [&](const char *n) { return std::any_of(heads.cbegin(), heads.cend(), [&](const Head &h) { return h.name == n; }); };
-                own = has("step time") && has("charge capacity") && has("discharge capacity") && !has("capacity") && !has("total time") &&
+                const bool ownHere = has("step time") && has("charge capacity") && has("discharge capacity") && !has("capacity") && !has("total time") &&
                       has("cycle") && !has("cycle index") && !has("step index");   // (the vendor's sheets say "Cycle Index")
                 for (int k = 0; k < c.size(); ++k) {
                     const Head &h = heads[k];
                     for (int q = 0; q < Columns; ++q) {
-                        const char *want = !own ? names[q] : q == Time ? "step time" : q == Total ? "time" : q == Cycle ? "cycle" : q == Step ? "step" : names[q];
-                        if (q >= ChgCap && !own) continue;
+                        const char *want = !ownHere ? names[q] : q == Time ? "step time" : q == Total ? "time" : q == Cycle ? "cycle" : q == Step ? "step" : names[q];
+                        if (q >= ChgCap && !ownHere) continue;
                         if (h.name == want && (cols[q].k < 0 || (std::isnan(cols[q].factor) && std::isfinite(h.factor))))
                             cols[q].k = k, cols[q].title = c[k].trimmed(), cols[q].factor = h.factor;
                     }
                 }
                 for (int need : {Type, Time, Current, Voltage})
                     if (cols[need].k < 0) return false;
+                own = ownHere;   // (a sheet without records, as "Settings", does not change it)
                 noPoint = noPoint || cols[Point].k < 0;
                 for (int q : {Current, Voltage, Capacity, Energy, ChgCap, DchgCap, ChgEnergy, DchgEnergy})
                     if (cols[q].k >= 0 && std::isnan(cols[q].factor)) {
@@ -506,9 +507,9 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             noCycle += cols[Cycle].k < 0;
             // (cycle 0: joined to cycle 1 as before where it holds no charge or discharge; else all are counted on by one, below)
             const int cyc = std::isnan(x[Cycle]) ? 1 : int(x[Cycle]), step = std::isnan(x[Step]) ? 0 : int(x[Step]);
-            zeroRuns = zeroRuns || (cyc == 0 && (runs || i != 0));   // (a pulse or other step with current counts too)
+            zeroRuns = zeroRuns || (cyc == 0 && (runs || (kind != CycStep::Rest && i != 0)));   // (a pulse or other step with current counts too)
             // a new run of a step: another number or cycle, or its time starts again
-            if (out->v.isEmpty() || step != prevStep || std::max(1, cyc) != std::max(1, prevCycle) || st < prevT || kind != out->kind.last()) ++count;
+            if (out->v.isEmpty() || step != prevStep || (cyc != prevCycle && !(std::min(cyc, prevCycle) == 0 && kind == CycStep::Rest)) || st < prevT || kind != out->kind.last()) ++count;
             prevStep = step, prevCycle = cyc, prevT = st;
             given << x[Total];
             rowOf << c.row;
