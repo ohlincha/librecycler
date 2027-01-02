@@ -8,6 +8,8 @@
 #include <QTimeZone>
 #include <QtTest>
 #include <cmath>
+#include <ctime>
+#include <limits>
 
 using namespace echem;
 
@@ -228,7 +230,7 @@ private slots:
             stripped.chop(1);
             QVERIFY(stripped.size() < all.size());
             const QList<QByteArray> head = stripped.left(stripped.indexOf("Cycle,")).split('\n');
-            QVERIFY2(stripped.contains("# started: 2026-07-01T08:00:05\n"), stripped.left(300).constData());   // as 0.8.6 writes it
+            QVERIFY2(stripped.contains("# started: 2026-07-01T08:00:05+02:00\n"), stripped.left(300).constData());   // as 0.8.6 writes it
             CyclerData a, b;
             QVERIFY2(old::readCyclerCsv(p, &a, &e), qPrintable(e));
             QVERIFY2(old::readCyclerCsv(put(QStringLiteral("stripped.csv"), stripped), &b, &e), qPrintable(e));
@@ -289,6 +291,118 @@ private slots:
         QVERIFY2(text.contains(QStringLiteral("# record numbers: 1 +1*%1\n").arg(d.size() - 1).toUtf8()), text.left(600).constData());
         QVERIFY(text.contains(QStringLiteral("# record clock (ms since 1970, UTC): 1700000000000 +10000*%1\n").arg(d.size() - 1).toUtf8()));
     }
+    // run lengths: never more values than rows are made, nothing leaves qint64 (reading or writing); left out with the note
+    void runsBounded() {
+        CyclerData d = sample(false);
+        d.seq.clear(), d.atMs.clear();
+        const QString p = dir_.filePath(QStringLiteral("plain.csv"));
+        QString e;
+        QVERIFY(writeCyclerCsv(p, d, &e));
+        const QByteArray text = bytes(p);
+        const qsizetype at = text.indexOf("Cycle,");
+        const QString n = QString::number(d.size() - 1);
+        for (const QByteArray &runs : {QByteArray("1 +1*99999999"), QByteArray("1 +1*9223372036854775807"), QByteArray("1 +1*-5"),
+                                       QByteArray("9223372036854775807 +1*") + n.toUtf8(), QByteArray("-9223372036854775808 -1*") + n.toUtf8(),
+                                       QByteArray("0 +9223372036854775807 +9223372036854775807*") + QByteArray::number(d.size() - 2),
+                                       QByteArray("1 +1*") + QByteArray::number(d.size())}) {
+            QByteArray bad = text;
+            bad.insert(at, "# record numbers: " + runs + "\n");
+            CyclerData b;
+            QVERIFY2(readCyclerCsv(put(QStringLiteral("runs.csv"), bad), &b, &e), runs.constData());
+            QVERIFY2(b.seq.isEmpty(), runs.constData());
+            QCOMPARE(b.size(), d.size());
+            QVERIFY2(b.assumptions.join(' ').contains(QStringLiteral("Record numbers")), runs.constData());
+        }
+        // the largest values that fit still read
+        QByteArray edge = text;
+        edge.insert(at, "# record numbers: 9223372036854775806 +1 +0*" + QByteArray::number(d.size() - 2) + "\n");
+        CyclerData b;
+        QVERIFY(readCyclerCsv(put(QStringLiteral("edge.csv"), edge), &b, &e));
+        QCOMPARE(b.seq.size(), d.size());
+        QCOMPARE(b.seq.last(), std::numeric_limits<qint64>::max());
+        // writing: neighbours at both ends of qint64 are not written (their difference does not fit), the file is good
+        d.seq = QVector<qint64>(d.size(), 1);
+        d.seq[0] = std::numeric_limits<qint64>::min(), d.seq[1] = std::numeric_limits<qint64>::max();
+        QVERIFY(writeCyclerCsv(p, d, &e));
+        QVERIFY(!bytes(p).contains("# record numbers"));
+        QVERIFY(readCyclerCsv(p, &b, &e));
+        QVERIFY(b.seq.isEmpty());
+        d.seq[0] = std::numeric_limits<qint64>::min(), d.seq[1] = -1;   // this difference fits
+        QVERIFY(writeCyclerCsv(p, d, &e) && readCyclerCsv(p, &b, &e));
+        QCOMPARE(b.seq, d.seq);
+    }
+    // a bare start with its offset is that wall clock at that offset, whatever the reader's zone and its summer time
+    void startedIndependentOfLocalZone() {
+#ifdef Q_OS_UNIX
+        const QByteArray tz = qgetenv("TZ");
+        qputenv("TZ", "Europe/Stockholm");
+        tzset();
+        CyclerData d = sample(false);
+        d.started = {};
+        const QString p = dir_.filePath(QStringLiteral("gap.csv"));
+        QString e;
+        QVERIFY(writeCyclerCsv(p, d, &e));
+        QByteArray text = bytes(p);
+        text.insert(text.indexOf("Cycle,"), "# started: 2026-03-29T02:30:00\n# UTC offset: +05:30\n");   // not a Stockholm hour
+        CyclerData b;
+        QVERIFY(readCyclerCsv(put(QStringLiteral("gap2.csv"), text), &b, &e));
+        QVERIFY(b.started.isValid());
+        QCOMPARE(b.started.toUTC(), QDateTime(QDate(2026, 3, 28), QTime(21, 0), QTimeZone::UTC));
+        QCOMPARE(b.started.toString(QStringLiteral("HH:mm")), QStringLiteral("02:30"));
+        if (tz.isNull()) qunsetenv("TZ");
+        else qputenv("TZ", tz);
+        tzset();
+#else
+        QSKIP("sets TZ");
+#endif
+    }
+    // a start with its own "Z" or offset (older records) is written again exactly so: 0.8.6 reads the same instant
+    void startedSuffixKept() {
+        for (const QByteArray &started : {QByteArray("2026-01-15T12:00:00Z"), QByteArray("2026-01-15T12:00:00+05:30"),
+                                          QByteArray("2026-01-15T12:00:00-03:00"), QByteArray("2026-01-15T12:00:00")}) {
+            CyclerData d = sample(false);
+            d.started = {};
+            const QString p = dir_.filePath(QStringLiteral("older.csv"));
+            QString e;
+            QVERIFY(writeCyclerCsv(p, d, &e));
+            QByteArray text = bytes(p);
+            text.insert(text.indexOf("Cycle,"), "# started: " + started + "\n");
+            const QString first = put(QStringLiteral("older2.csv"), text);
+            CyclerData b, o1, o2;
+            QVERIFY(readCyclerCsv(first, &b, &e));
+            const QString again = dir_.filePath(QStringLiteral("again.csv"));
+            QVERIFY(writeCyclerCsv(again, b, &e));
+            QVERIFY2(bytes(again).contains("# started: " + started + "\n"), bytes(again).left(300).constData());
+            QVERIFY(old::readCyclerCsv(first, &o1, &e) && old::readCyclerCsv(again, &o2, &e));
+            QVERIFY(o1.started.isValid());
+            QCOMPARE(o2.started, o1.started);
+            QCOMPARE(o2.started.toString(Qt::ISODate), o1.started.toString(Qt::ISODate));
+            CyclerData c;   // and the current reader, too
+            QVERIFY(readCyclerCsv(again, &c, &e));
+            QCOMPARE(c.started, b.started);
+        }
+    }
+    // every weighing error the window takes (up to the shared bound) comes back; beyond it: left out with the note
+    void massErrorBounds() {
+        for (const double g : {1e-7, 0.00025, 0.5, kMaxMassErrorG}) {
+            CyclerData d = sample(false);
+            d.saved.massErrorG = g;
+            const QString p = dir_.filePath(QStringLiteral("err.csv"));
+            QString e;
+            CyclerData b;
+            QVERIFY(writeCyclerCsv(p, d, &e) && readCyclerCsv(p, &b, &e));
+            QCOMPARE(b.saved.massErrorG, g);
+            QVERIFY2(b.assumptions.isEmpty(), qPrintable(b.assumptions.join('\n')));
+        }
+        CyclerData d = sample(false);
+        d.saved.massErrorG = 2 * kMaxMassErrorG;
+        const QString p = dir_.filePath(QStringLiteral("err.csv"));
+        QString e;
+        CyclerData b;
+        QVERIFY(writeCyclerCsv(p, d, &e) && readCyclerCsv(p, &b, &e));
+        QCOMPARE(b.saved.massErrorG, 0.0);
+        QVERIFY(b.assumptions.join(' ').contains(QStringLiteral("saved setting")));
+    }
     // a file without an offset is local time, as before; record lines that do not fit the rows are left out with a note
     void olderAndDamaged() {
         const CyclerData d = sample(false);
@@ -298,6 +412,7 @@ private slots:
         QByteArray text = bytes(p);
         QByteArray noOffset = text;
         noOffset.replace("# UTC offset: +02:00\n", "");
+        noOffset.replace("# started: 2026-07-01T08:00:05+02:00\n", "# started: 2026-07-01T08:00:05\n");   // as a local time is written
         CyclerData b;
         QVERIFY(readCyclerCsv(put(QStringLiteral("local.csv"), noOffset), &b, &e));
         QCOMPARE(b.started, QDateTime(QDate(2026, 7, 1), QTime(8, 0, 5)));

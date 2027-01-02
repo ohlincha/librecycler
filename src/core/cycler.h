@@ -52,6 +52,9 @@ struct PlanStep {
 };
 using CyclePlan = QVector<PlanStep>;
 
+// the largest weighing error the window takes and a LibreCycler record keeps, g (one bound for both: what is written is read)
+constexpr double kMaxMassErrorG = 1.0;
+
 struct CyclerData {
     // where it came from
     QString path;

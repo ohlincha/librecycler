@@ -14,6 +14,7 @@
 #include <QTimeZone>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace echem {
 
@@ -49,34 +50,58 @@ const char *kSeqKey = "record numbers";                       // the instrument'
 const char *kClockKey = "record clock (ms since 1970, UTC)";  // each row's time by the instrument's clock
 const char *kOffsetKey = "UTC offset";                        // of "started" (none: local time)
 constexpr int kPerLine = 200;                                 // runs per line
-constexpr qint64 kMaxRows = 100000000;                        // a run longer than this is a damaged file
 
-// a whole-number series as runs: the first value, then each difference with how often it repeats ("1 +1*499")
+// a + b and a - b, false where they leave qint64 (no undefined overflow, in either direction)
+bool addChecked(qint64 a, qint64 b, qint64 *r) {
+    if ((b > 0 && a > std::numeric_limits<qint64>::max() - b) || (b < 0 && a < std::numeric_limits<qint64>::min() - b)) return false;
+    *r = a + b;
+    return true;
+}
+bool subChecked(qint64 a, qint64 b, qint64 *r) {
+    if ((b < 0 && a > std::numeric_limits<qint64>::max() + b) || (b > 0 && a < std::numeric_limits<qint64>::min() + b)) return false;
+    *r = a - b;
+    return true;
+}
+// a whole-number series as runs: the first value, then each difference with how often it repeats ("1 +1*499"); empty
+// where a difference leaves qint64 (the series is then not written)
 QStringList runsOf(const QVector<qint64> &x) {
     QStringList t;
     if (x.isEmpty()) return t;
+    QVector<qint64> diff(x.size());
+    for (qsizetype k = 1; k < x.size(); ++k)
+        if (!subChecked(x[k], x[k - 1], &diff[k])) return {};
     t << QString::number(x[0]);
     for (qsizetype k = 1; k < x.size();) {
-        const qint64 d = x[k] - x[k - 1];
+        const qint64 d = diff[k];
         qsizetype n = 1;
-        while (k + n < x.size() && x[k + n] - x[k + n - 1] == d) ++n;
+        while (k + n < x.size() && diff[k + n] == d) ++n;
         t << (d >= 0 ? QStringLiteral("+") : QString()) + QString::number(d) + (n > 1 ? QStringLiteral("*%1").arg(n) : QString());
         k += n;
     }
     return t;
 }
-bool fromRuns(const QStringList &t, QVector<qint64> *x) {
+// the runs back to exactly `rows` values; false (and nothing kept) for runs that are damaged, do not come to `rows`, or
+// leave qint64. Nothing beyond `rows` values is ever made.
+bool fromRuns(const QStringList &t, qsizetype rows, QVector<qint64> *x) {
     x->clear();
-    bool ok = !t.isEmpty();
-    for (int k = 0; ok && k < t.size(); ++k) {
-        if (k == 0) { *x << t[0].toLongLong(&ok); continue; }
+    if (t.isEmpty() || rows <= 0) return false;
+    bool ok = false;
+    qint64 v = t[0].toLongLong(&ok);
+    if (!ok) return false;
+    x->reserve(rows);
+    *x << v;
+    for (qsizetype k = 1; ok && k < t.size(); ++k) {
         const QString d = t[k].section(QLatin1Char('*'), 0, 0), n = t[k].section(QLatin1Char('*'), 1);
         const qint64 step = d.toLongLong(&ok);
         qint64 times = 1;
         if (ok && !n.isEmpty()) times = n.toLongLong(&ok);
-        ok = ok && times >= 1 && x->size() + times <= kMaxRows && (d.startsWith(QLatin1Char('+')) || d.startsWith(QLatin1Char('-')));
-        for (qint64 j = 0; ok && j < times; ++j) *x << x->last() + step;
+        ok = ok && times >= 1 && times <= rows - x->size() && (d.startsWith(QLatin1Char('+')) || d.startsWith(QLatin1Char('-')));
+        for (qint64 j = 0; ok && j < times; ++j) {
+            ok = addChecked(v, step, &v);
+            if (ok) *x << v;
+        }
     }
+    ok = ok && x->size() == rows;
     if (!ok) x->clear();
     return ok;
 }
@@ -90,6 +115,19 @@ bool offsetFrom(const QString &v, int *s) {
     if (!m.hasMatch() || m.captured(2).toInt() > 14 || m.captured(3).toInt() > 59) return false;
     *s = (m.captured(1) == QLatin1String("-") ? -1 : 1) * (m.captured(2).toInt() * 3600 + m.captured(3).toInt() * 60);
     return true;
+}
+// "started" with the "UTC offset" line: a time with its own "Z" or offset is that instant (as 0.8.6 reads it), shown
+// at the saved offset; a bare time is the wall clock at the saved offset (read as such, whatever the reader's own zone
+// and its summer time), or without one local time, as before
+QDateTime startedFrom(const QString &v, const int *offset) {
+    if (v.isEmpty()) return {};
+    const QString time = v.section(QLatin1Char('T'), 1);
+    const bool zoned = time.contains(QLatin1Char('Z')) || time.contains(QLatin1Char('+')) || time.contains(QLatin1Char('-'));
+    if (!offset || time.isEmpty()) return QDateTime::fromString(v, Qt::ISODate);
+    if (!zoned) return QDateTime::fromString(v + offsetText(*offset), Qt::ISODate);
+    QDateTime t = QDateTime::fromString(v, Qt::ISODate);
+    if (t.isValid() && t.offsetFromUtc() != *offset) t = t.toOffsetFromUtc(*offset);
+    return t;
 }
 }  // namespace
 
@@ -109,8 +147,9 @@ bool writeCyclerCsv(const QString &path, const CyclerData &d, QString *error) {
     meta("instrument", d.instrument);
     meta("channel", d.channel);
     meta("test", d.testId > 0 ? QString::number(d.testId) : QString());
-    // the clock time as the instrument showed it (as before, so older versions read the same), its offset apart
-    meta("started", d.started.isValid() ? d.started.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss")) : QString());
+    // exactly as 0.8.6 wrote it (a "Z" or "+hh:mm" kept where the time has one), so older versions read the same instant;
+    // the offset apart, for a local time
+    meta("started", d.started.isValid() ? d.started.toString(Qt::ISODate) : QString());
     meta(kOffsetKey, d.started.isValid() ? offsetText(d.started.offsetFromUtc()) : QString());
     meta("active mass (g)", d.activeMassG > 0 ? num(d.activeMassG) : QString());
     meta("nominal capacity (Ah)", d.nominalAh > 0 ? num(d.nominalAh) : QString());
@@ -173,6 +212,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         return false;
     }
     QStringList cols, seqRuns, clockRuns;
+    QString started;
     int humidity = -1, unreadable = 0, offset = 0;
     bool hasOffset = false, badSaved = false;
     QVector<int> rowOf;   // of each record kept: its row among the file's rows (for the record numbers and clock)
@@ -185,7 +225,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
             else if (k == QLatin1String("instrument")) d.instrument = v;
             else if (k == QLatin1String("channel")) d.channel = v;
             else if (k == QLatin1String("test")) d.testId = v.toLongLong();
-            else if (k == QLatin1String("started")) d.started = QDateTime::fromString(v, Qt::ISODate);
+            else if (k == QLatin1String("started")) started = v.trimmed();
             else if (k == QLatin1String("active mass (g)")) d.activeMassG = v.toDouble();
             else if (k == QLatin1String("nominal capacity (Ah)")) d.nominalAh = v.toDouble();
             else if (k == QLatin1String("temperature measured")) d.tempPlace = v == QLatin1String("at the cell") ? QStringLiteral("cell") : v;
@@ -198,7 +238,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
             else if (k == QLatin1String("mass error (g)")) {
                 bool ok = false;
                 const double g = v.toDouble(&ok);
-                if (ok && g > 0 && g < 1) d.saved.massErrorG = g;
+                if (ok && g > 0 && g <= kMaxMassErrorG) d.saved.massErrorG = g;
                 else badSaved = true;
             } else if (k == QLatin1String("cell kind")) {
                 const QString w = v.trimmed().toLower();
@@ -265,7 +305,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
     auto perRow = [&](const QStringList &runs, QVector<qint64> *to, const QString &what) {
         if (runs.isEmpty()) return;
         QVector<qint64> all;
-        if (!fromRuns(runs, &all) || all.size() != rows) {
+        if (!fromRuns(runs, rows, &all)) {
             d.assumptions << QStringLiteral("%1 do not fit the rows: left out.").arg(what);
             return;
         }
@@ -273,8 +313,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
     };
     perRow(seqRuns, &d.seq, QStringLiteral("Record numbers"));
     perRow(clockRuns, &d.atMs, QStringLiteral("Record clock times"));
-    if (d.started.isValid() && hasOffset)   // without an offset: local time, as before
-        d.started = QDateTime(d.started.date(), d.started.time(), QTimeZone(offset));
+    d.started = startedFrom(started, hasOffset ? &offset : nullptr);
     if (badSaved) d.assumptions << QStringLiteral("A saved setting could not be read: left out.");
     if (d.temp.size() != d.size()) d.temp.clear();
     if (d.humidity.size() != d.size()) d.humidity.clear();
