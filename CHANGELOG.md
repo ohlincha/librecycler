@@ -1,5 +1,14 @@
 # Changes
 
+## Not released
+
+- Save as (LibreCycler record) keeps the weighing error, the kind of cell and the reference cycle; opening the record sets them again
+  in the window. `librecycler-cli --summary` uses them unless `--mass-error`, `--cell` or the new `--reference formation|first|N` is given;
+  its JSON says `reference_cycle`. `state` (librecycler-cli) shows the weighing error, the kind of cell and the reference of the test shown.
+- The LibreCycler record keeps the cycler's record numbers and each record's clock time, and the start with its UTC offset (a record
+  without one is local time, as before). All of it stands in "# " lines that 0.8.6 and 0.8.7 pass over: they read the new record exactly
+  as before (checked with the 0.8.6 reader, `tools/check-old-reader.sh` and a test).
+
 ## 0.8.7 (2 January 2027)
 
 - Command line: `--mass` and `--mass-error` (librecycler-cli, cyclecheck) take a point or one comma as the decimal
