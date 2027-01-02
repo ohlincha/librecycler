@@ -94,7 +94,7 @@ bool fromRuns(const QStringList &t, qsizetype rows, QVector<qint64> *x) {
         const QString d = t[k].section(QLatin1Char('*'), 0, 0), n = t[k].section(QLatin1Char('*'), 1);
         const qint64 step = d.toLongLong(&ok);
         qint64 times = 1;
-        if (ok && !n.isEmpty()) times = n.toLongLong(&ok);
+        if (ok && t[k].contains(QLatin1Char('*'))) times = n.toLongLong(&ok);   // "+1*" (no count) is damaged
         ok = ok && times >= 1 && times <= rows - x->size() && (d.startsWith(QLatin1Char('+')) || d.startsWith(QLatin1Char('-')));
         for (qint64 j = 0; ok && j < times; ++j) {
             ok = addChecked(v, step, &v);

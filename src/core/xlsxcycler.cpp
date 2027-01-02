@@ -333,9 +333,22 @@ static bool csvRows(const QString &path, const std::function<bool(const Cells &)
             if (!sep) {
                 qsizetype n[3] = {};   // , ; tab
                 bool q = false;
-                for (const char ch : std::as_const(text)) {
-                    if (ch == '"') q = !q;
-                    else if (!q) n[0] += ch == ',', n[1] += ch == ';', n[2] += ch == '\t';
+                const auto count = [&n, &q](const QByteArray &t) {
+                    for (const char ch : t) {
+                        if (ch == '"') q = !q;
+                        else if (!q) n[0] += ch == ',', n[1] += ch == ';', n[2] += ch == '\t';
+                    }
+                };
+                count(text);
+                if (q) {   // the first row goes on past a quoted line end: count to its end, then read it from here again
+                    const qint64 back = f.pos();
+                    qsizetype read = 0;
+                    while (q && !f.atEnd() && read < (1 << 20)) {
+                        const QByteArray more = f.readLine(1 << 20);
+                        read += more.size();
+                        count(more);
+                    }
+                    f.seek(back);
                 }
                 sep = n[2] > n[0] && n[2] > n[1] ? '\t' : n[1] > n[0] ? ';' : ',';
             }

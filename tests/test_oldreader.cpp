@@ -304,7 +304,7 @@ private slots:
         for (const QByteArray &runs : {QByteArray("1 +1*99999999"), QByteArray("1 +1*9223372036854775807"), QByteArray("1 +1*-5"),
                                        QByteArray("9223372036854775807 +1*") + n.toUtf8(), QByteArray("-9223372036854775808 -1*") + n.toUtf8(),
                                        QByteArray("0 +9223372036854775807 +9223372036854775807*") + QByteArray::number(d.size() - 2),
-                                       QByteArray("1 +1*") + QByteArray::number(d.size())}) {
+                                       QByteArray("1 +1*") + QByteArray::number(d.size()), QByteArray("1 +1*")}) {
             QByteArray bad = text;
             bad.insert(at, "# record numbers: " + runs + "\n");
             CyclerData b;

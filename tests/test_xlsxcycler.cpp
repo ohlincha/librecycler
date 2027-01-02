@@ -176,6 +176,11 @@ private slots:
         QCOMPARE(d.qDischarge, x.qDischarge);
         QCOMPARE(d.seq, x.seq);
         QVERIFY2(d.assumptions.join(' ').isEmpty() || d.assumptions == x.assumptions, qPrintable(d.assumptions.join('\n')));
+        // semicolons, and the first heading has a line end inside its quotes: the separator from the whole first row
+        d = {};
+        QVERIFY2(readNewareCsv(write("semicolon-first-multiline.csv", ';', 0, "\"Data\r\nnote\"", "x", false), &d, &e), qPrintable(e));
+        QCOMPARE(d.size(), x.size());
+        QCOMPARE(d.qCharge, x.qCharge);
     }
     void whole() {
         CyclerData d;
