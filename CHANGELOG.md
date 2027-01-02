@@ -4,12 +4,14 @@
 
 - Save as (LibreCycler record) keeps the weighing error, the kind of cell and the reference cycle; opening the record sets them again
   in the window. `librecycler-cli --summary` uses them unless `--mass-error`, `--cell` or the new `--reference formation|first|N` is given;
-  its JSON says `reference_cycle`. `state` (librecycler-cli) shows the weighing error, the kind of cell and the reference of the test shown.
+  its JSON says `reference_cycle`. "First cycle" comes back as the first complete cycle, the same in the window and the command line;
+  every weighing error the window takes (up to 1000 mg) comes back. `state` (librecycler-cli) shows the weighing error, the kind of cell and the reference of the test shown.
 - The LibreCycler record keeps the cycler's record numbers and each record's clock time, and the start with its UTC offset (a record
-  without one is local time, as before). All of it stands in "# " lines that 0.8.6 and 0.8.7 pass over: they read the new record exactly
+  without one is local time, as before; the start is read as that clock time at that offset, whatever the computer's own zone).
+  The start is written as 0.8.6 wrote it (a "Z" or "+hh:mm" it had is kept). Damaged record-number lines are left out with a note. All of it stands in "# " lines that 0.8.6 and 0.8.7 pass over: they read the new record exactly
   as before (checked with the 0.8.6 reader, `tools/check-old-reader.sh` and a test).
 - Neware BTS's CSV export opens (File ▸ Open, `open`, `--summary`): the record sheet's columns in a text file, with comma, semicolon
-  or tab, read like the Excel export; it has no active mass. Layout as read by PyProBE
+  or tab (counted outside quotes), read like the Excel export; a quoted cell may hold separators or line ends; it has no active mass. Layout as read by PyProBE
   (https://github.com/ImperialCollegeLondon/PyProBE/blob/main/pyprobe/cyclers/neware.py) and navani
   (https://github.com/be-smith/navani/blob/main/src/navani/neware.py). The date with two spaces before the time is read, in the
   Excel export, too.
