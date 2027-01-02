@@ -182,7 +182,11 @@ Head headOf(const QByteArray &cell) {
     static const Units time{{"s", 1}, {"sec", 1}, {"min", 60}, {"h", 3600}, {"ms", 1e-3}};
     static const QHash<QByteArray, Units> of{{"current", {{"A", 1}, {"mA", 1e-3}, {"uA", 1e-6}, {"\xc2\xb5" "A", 1e-6}, {"\xce\xbc" "A", 1e-6}}},
         {"voltage", {{"V", 1}, {"mV", 1e-3}}}, {"capacity", {{"Ah", 1}, {"mAh", 1e-3}}}, {"energy", {{"Wh", 1}, {"mWh", 1e-3}}},
-        {"spec. cap.", perGram}, {"spec. energy", energyPerGram}, {"time", time}, {"total time", time}};
+        {"spec. cap.", perGram}, {"spec. energy", energyPerGram}, {"time", time}, {"total time", time},
+        // LibreCycler's own export
+        {"step time", time}, {"charge capacity", {{"Ah", 1}, {"mAh", 1e-3}}}, {"discharge capacity", {{"Ah", 1}, {"mAh", 1e-3}}},
+        {"charge energy", {{"Wh", 1}, {"mWh", 1e-3}}}, {"discharge energy", {{"Wh", 1}, {"mWh", 1e-3}}},
+        {"temperature", {{"\xc2\xb0" "C", 1}}}, {"humidity", {{"%RH", 1}}}};
     Head h;
     const QByteArray c = cell.trimmed();
     const qsizetype a = c.lastIndexOf('('), b = c.endsWith(')') ? c.size() - 1 : -1;
@@ -242,6 +246,7 @@ Got timeIn(Column *c, const QByteArray &cell, double *v) {
     } else if (s.contains(':')) {
         double days = 0, t = 0;
         if (const qsizetype k = s.indexOf(' '); k > 0) days = numberOf(s.left(k)), s = s.mid(k + 1);
+        else if (const qsizetype m = s.indexOf('-'); m > 0 && m < s.indexOf(':')) days = numberOf(s.left(m)), s = s.mid(m + 1);   // "1-03:35:04"
         const QList<QByteArray> p = s.replace(',', '.').split(':');
         for (const QByteArray &x : p) t = t * 60 + numberOf(x);
         *v = p.size() == 3 ? t + days * 86400 : kNo;   // 12:30 can be hours or minutes
@@ -286,13 +291,21 @@ CycStep stepOf(QByteArray s) {
     return k.value(s, CycStep::Other);
 }
 
-// "11.23mg", "0.5 g" -> g; "1.5mAh" -> Ah; anything else 0
-double withUnit(const QByteArray &s, const QHash<QByteArray, double> &units) {
-    static const QRegularExpression re(QStringLiteral("^\\s*([0-9.]+(?:[eE][-+]?[0-9]+)?)\\s*([A-Za-z]+)\\s*$"));
+// "11.23mg", "0.5 g", "11,23 mg", "10500 µg" -> g; "1.5mAh" -> Ah; anything else 0. A comma is a decimal comma unless three
+// digits follow it (1,250: thousands or decimals)
+double withUnit(const QByteArray &s, const QHash<QString, double> &units) {
+    static const QRegularExpression re(QStringLiteral("^\\s*([0-9.,]+(?:[eE][-+]?[0-9]+)?)\\s*([A-Za-z\\x{b5}\\x{3bc}]+)\\s*$"));
     const auto m = re.match(QString::fromUtf8(s));
     if (!m.hasMatch()) return 0;
-    const double v = m.captured(1).toDouble() * units.value(m.captured(2).toLatin1(), 0);
-    return std::isfinite(v) && v > 0 ? v : 0;
+    QString n = m.captured(1);
+    if (const qsizetype c = n.indexOf(','); c >= 0) {
+        const QString after = n.mid(c + 1).section(QRegularExpression(QStringLiteral("[eE]")), 0, 0);
+        if (n.contains('.') || n.count(',') > 1 || c == 0 || after.isEmpty() || (after.size() == 3 && n[0] != '0')) return 0;
+        n[c] = '.';
+    }
+    bool ok = false;
+    const double v = n.toDouble(&ok) * units.value(m.captured(2), 0);
+    return ok && std::isfinite(v) && v > 0 ? v : 0;
 }
 }  // namespace
 
@@ -361,13 +374,19 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     }
 
     // the test's own data: pairs of name and value
-    QHash<QByteArray, QByteArray> about;
+    QHash<QByteArray, QByteArray> about, settings;   // settings: of LibreCycler's own export, used only with its record sheet
     auto text = [&](const char *k) {
         const QByteArray v = about.value(k).trimmed();
         return v == "-" ? QString() : QString::fromUtf8(v);
     };
     for (const auto &s : sheets) {
         const QString n = s.first.toLower();
+        if (n == QLatin1String("settings")) {
+            bool stopped = false;
+            if (!sheetRows(z, s.second, ss, times, [&](const Cells &c) { return settings.insert(c.value(0).trimmed(), c.value(1).trimmed()), true; }, &why, &stopped))
+                return fail(error, QStringLiteral("%1: %2.").arg(file, why));
+            continue;
+        }
         if (n != QLatin1String("unit") && n != QLatin1String("test")) continue;
         const bool unit = n == QLatin1String("unit");
         bool stopped = false;
@@ -394,13 +413,21 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
         out->channel = QStringLiteral("Unit %1 · channel %2-%3").arg(QString::fromUtf8(d[0]), QString::fromUtf8(d[1]), QString::fromUtf8(d[2]));
     out->barcode = text("barcode");
     out->remarks = text("remarks");
-    out->activeMassG = withUnit(about.value("active material"), {{"mg", 1e-3}, {"g", 1}, {"ug", 1e-6}, {"kg", 1e3}});
+    out->activeMassG = withUnit(about.value("active material"), {{"mg", 1e-3}, {"g", 1}, {"ug", 1e-6}, {QStringLiteral("\u00b5g"), 1e-6}, {QStringLiteral("\u03bcg"), 1e-6}, {"kg", 1e3}});
     out->nominalAh = withUnit(about.value("nominal capacity"), {{"mAh", 1e-3}, {"Ah", 1}});
+    for (const char *k : {"active material", "nominal capacity"})   // given, but not read: said, not passed over
+        if (const QString v = text(k); !v.isEmpty() && (k[0] == 'a' ? out->activeMassG : out->nominalAh) <= 0 &&
+                                        QString(v).remove(QRegularExpression(QStringLiteral("[^1-9]"))).size() > 0)   // (0 mg: none entered)
+            out->assumptions << QStringLiteral("%1 \"%2\" not read.").arg(k[0] == 'a' ? QStringLiteral("Active mass") : QStringLiteral("Nominal capacity"), v);
 
     // the records, from every sheet that has them (a long test continues on a further sheet)
-    enum { Cycle, Step, Type, Time, Total, Current, Voltage, Capacity, Energy, Spec, SpecEnergy, Date, Point, Columns };
+    enum { Cycle, Step, Type, Time, Total, Current, Voltage, Capacity, Energy, Spec, SpecEnergy, Date, Point,
+           ChgCap, DchgCap, ChgEnergy, DchgEnergy, Temp, Humid, Columns };   // (from ChgCap: LibreCycler's own export only)
     static const char *const names[Columns] = {"cycle index", "step index", "step type", "time", "total time", "current", "voltage",
-                                               "capacity", "energy", "spec. cap.", "spec. energy", "date", "datapoint"};
+                                               "capacity", "energy", "spec. cap.", "spec. energy", "date", "datapoint",
+                                               "charge capacity", "discharge capacity", "charge energy", "discharge energy", "temperature", "humidity"};
+    // LibreCycler's own export: "Time" is the test's time, "Step time" the step's; charge and discharge in columns of their own
+    bool own = false, noPoint = false, zeroRuns = false;
     Column cols[Columns];
     QVector<double> spec, specE, qAh, eWh, given;   // given: the total time as it stands in the file
     QVector<int> rowOf;
@@ -424,15 +451,23 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             if (first) {
                 first = false;
                 for (int q = 0; q < Columns; ++q) cols[q].k = -1;
+                QVector<Head> heads;
+                for (const QByteArray &x : c) heads << headOf(x);
+                const auto has = [&](const char *n) { return std::any_of(heads.cbegin(), heads.cend(), [&](const Head &h) { return h.name == n; }); };
+                own = has("step time") && has("charge capacity") && has("discharge capacity") && !has("capacity") && !has("total time");
                 for (int k = 0; k < c.size(); ++k) {
-                    const Head h = headOf(c[k]);
-                    for (int q = 0; q < Columns; ++q)
-                        if (h.name == names[q] && (cols[q].k < 0 || (std::isnan(cols[q].factor) && std::isfinite(h.factor))))
+                    const Head &h = heads[k];
+                    for (int q = 0; q < Columns; ++q) {
+                        const char *want = !own ? names[q] : q == Time ? "step time" : q == Total ? "time" : q == Cycle ? "cycle" : q == Step ? "step" : names[q];
+                        if (q >= ChgCap && !own) continue;
+                        if (h.name == want && (cols[q].k < 0 || (std::isnan(cols[q].factor) && std::isfinite(h.factor))))
                             cols[q].k = k, cols[q].title = c[k].trimmed(), cols[q].factor = h.factor;
+                    }
                 }
                 for (int need : {Type, Time, Current, Voltage})
                     if (cols[need].k < 0) return false;
-                for (int q : {Current, Voltage, Capacity, Energy})
+                noPoint = noPoint || cols[Point].k < 0;
+                for (int q : {Current, Voltage, Capacity, Energy, ChgCap, DchgCap, ChgEnergy, DchgEnergy})
                     if (cols[q].k >= 0 && std::isnan(cols[q].factor)) {
                         problem = QStringLiteral("the unit of the column \"%1\" is not known").arg(QString::fromUtf8(cols[q].title));
                         return false;
@@ -442,9 +477,14 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             }
             auto cell = [&](int q) { return cols[q].k < 0 ? QByteArray() : c.value(cols[q].k); };
             double x[Columns];
-            for (int q : {Current, Voltage, Capacity, Energy, Spec, SpecEnergy}) {
+            for (int q : {Current, Voltage, Capacity, Energy, Spec, SpecEnergy, ChgCap, DchgCap, ChgEnergy, DchgEnergy, Temp, Humid}) {
                 if (numberIn(&cols[q], cell(q), &x[q]) == Got::Unreadable) return refuse(q, c, unreadable);
                 x[q] *= cols[q].factor;
+            }
+            if (own) {   // one of the two is 0 (or both, at rest)
+                const auto sum = [](double a, double b) { return std::isnan(a) && std::isnan(b) ? kNo : std::abs(std::isnan(a) ? 0 : a) + std::abs(std::isnan(b) ? 0 : b); };
+                x[Capacity] = sum(x[ChgCap], x[DchgCap]);
+                x[Energy] = sum(x[ChgEnergy], x[DchgEnergy]);
             }
             for (int q : {Time, Total})
                 if (timeIn(&cols[q], cell(q), &x[q]) == Got::Unreadable) return refuse(q, c, "no time that can be read for certain");
@@ -455,14 +495,16 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             const CycStep kind = stepOf(cell(Type));
             const bool runs = isCharge(kind) || isDischarge(kind);
             if (!std::isfinite(v) || !std::isfinite(i) || !std::isfinite(st) ||
-                (runs && cols[Capacity].k >= 0 && std::isnan(x[Capacity]) && std::isnan(x[Spec]))) {
+                (runs && (cols[Capacity].k >= 0 || own) && std::isnan(x[Capacity]) && std::isnan(x[Spec]))) {
                 ++skipped;
                 return true;
             }
             if (i != 0 && cell(Type).trimmed().isEmpty()) return refuse(Type, c, "no step type");
             if (cols[Cycle].k >= 0 && std::isnan(x[Cycle])) return refuse(Cycle, c, "no cycle number");
             noCycle += cols[Cycle].k < 0;
-            const int cyc = std::isnan(x[Cycle]) ? 1 : std::max(1, int(x[Cycle])), step = std::isnan(x[Step]) ? 0 : int(x[Step]);
+            // (cycle 0: joined to cycle 1 as before where it holds no charge or discharge; else all are counted on by one, below)
+            const int cyc = std::isnan(x[Cycle]) ? 1 : int(x[Cycle]), step = std::isnan(x[Step]) ? 0 : int(x[Step]);
+            zeroRuns = zeroRuns || (cyc == 0 && runs);
             // a new run of a step: another number or cycle, or its time starts again
             if (out->v.isEmpty() || step != prevStep || cyc != prevCycle || st < prevT || kind != out->kind.last()) ++count;
             prevStep = step, prevCycle = cyc, prevT = st;
@@ -475,6 +517,8 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
             out->stepT << st;
             out->v << v;
             out->i << i;
+            if (own && cols[Temp].k >= 0) out->temp << x[Temp];
+            if (own && cols[Humid].k >= 0) out->humidity << x[Humid];
             qAh << std::abs(x[Capacity]);
             eWh << std::abs(x[Energy]);
             spec << std::abs(x[Spec]);
@@ -498,6 +542,11 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     }
     const int n = out->size();
     if (!n) return fail(error, other);
+    for (int &c : out->cycle) c = zeroRuns ? c + 1 : std::max(1, c);
+    if (zeroRuns) out->assumptions << QStringLiteral("Cycles counted from 0 in the file: shown from 1.");
+    if (noPoint) out->seq.clear();   // (no record numbers: not all 0)
+    if (out->temp.size() != n) out->temp.clear();
+    if (out->humidity.size() != n) out->humidity.clear();
     // one decision for the whole sheet: 0,50 in one column makes 3,600 in another certain, if no number has a decimal point
     const bool certain = std::any_of(std::begin(cols), std::end(cols), [](const Column &c) { return c.certain; }) &&
                          std::none_of(std::begin(cols), std::end(cols), [](const Column &c) { return c.dot; });
@@ -623,7 +672,7 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
         const double q = std::abs(out->qCharge[b - 1] + out->qDischarge[b - 1] - out->qCharge[a] - out->qDischarge[a]);
         const double mean = dt > 0 ? q * 3600 / dt : 0;
         const double fine = useSpec ? 0.01 * mass * 1e-3 : 1e-4;   // Ah, the capacity column's own step
-        if (!(mean > 0) || !std::isfinite(minI) || minI < 0.02 * mean || q < 50 * fine || dt < 60) continue;
+        if (own || !(mean > 0) || !std::isfinite(minI) || minI < 0.02 * mean || q < 50 * fine || dt < 60) continue;
         if (std::abs(std::abs(out->i[b - 1]) - mean) > minI) continue;   // not the same current: leave it
         for (int k = a; k < b; ++k) out->i[k] = kd == CycStep::CcCharge ? mean : -mean;
         ++made;
@@ -645,6 +694,17 @@ bool readCyclerXlsx(const QString &path, CyclerData *out, QString *error) {
     const qint64 off = stated.isValid() && out->started.isValid() ? std::abs(out->started.secsTo(stated)) : 0;
     if (const qint64 h = (off + 60) / 3600; h > 0 && h < 24 && std::abs(off - h * 3600) <= 60)
         out->assumptions << QStringLiteral("Two start times, %1 h apart. Record times used.").arg(h);
+    if (own) {   // the cell, the start and the mass from the Settings sheet
+        const auto said = [&](const char *k) { return QString::fromUtf8(settings.value(k)); };
+        out->instrument = said("INSTRUMENT").isEmpty() ? QStringLiteral("LibreCycler (Excel export)") : said("INSTRUMENT");
+        out->barcode = said("CELL");
+        out->channel = said("CHANNEL");
+        out->testId = said("TEST").toLongLong();
+        out->remarks = said("REMARKS");
+        out->started = dateOf(settings.value("STARTED"));
+        if (const double g = numberOf(settings.value("MASS")); g > 0) out->activeMassG = g;
+        out->checkTemperatures();
+    }
     return true;
 }
 

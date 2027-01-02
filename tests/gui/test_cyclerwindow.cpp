@@ -15,6 +15,7 @@
 #include "cycler/teststore.h"
 
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
 #include <QClipboard>
@@ -400,6 +401,14 @@ private slots:
         QVERIFY2(QApplication::clipboard()->text().startsWith(QStringLiteral("A-3 · Unit 24 · channel 1-6 · test 123\n")),
                  qPrintable(QApplication::clipboard()->text()));
         QCOMPARE(run->exportData().barcode, QStringLiteral("A-3"));
+        // the active mass typed (the file has none) is saved with the record, and opens again
+        QCOMPARE(run->exportData().activeMassG, 0.0);
+        QDoubleSpinBox *mass = nullptr;
+        for (auto *b : run->findChildren<QDoubleSpinBox *>())
+            if (b->specialValueText() == QStringLiteral("Not known")) mass = b;
+        QVERIFY(mass);
+        mass->setValue(12.5);
+        QVERIFY(std::abs(run->exportData().activeMassG - 0.0125) < 1e-12);
         const QString out = home_.filePath("out.csv");
         QVERIFY(writeCyclerCsv(out, run->exportData(), &error));
         CyclerData back;
@@ -407,6 +416,7 @@ private slots:
         QCOMPARE(back.barcode, QStringLiteral("A-3"));
         QCOMPARE(back.testId, 123);
         QCOMPARE(back.channel, d.channel);
+        QVERIFY(std::abs(back.activeMassG - 0.0125) < 1e-12);
         CyclerWindow again;
         again.show();
         again.openFiles({path});

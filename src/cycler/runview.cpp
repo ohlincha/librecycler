@@ -1210,6 +1210,7 @@ void RunView::copyResult() {
 CyclerData RunView::exportData() const {
     CyclerData d = data_;
     d.barcode = cell().isEmpty() ? name_ : cell();
+    if (massEdited_) d.activeMassG = mass_->value() / 1e3;   // the mass typed, as the analysis uses it (0: not known)
     return d;
 }
 

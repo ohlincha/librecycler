@@ -239,7 +239,7 @@ QString writeXlsx(const Workbook &d, const QString &path) {
     const QString app = QStringLiteral(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">"
-        "<Application>DTA Converter %1</Application></Properties>").arg(QStringLiteral(LIBRECYCLER_VERSION));
+        "<Application>LibreCycler %1</Application></Properties>").arg(QStringLiteral(LIBRECYCLER_VERSION));
     QString wb = QStringLiteral(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "

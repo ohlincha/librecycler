@@ -34,6 +34,11 @@ CycStep kindFrom(const QString &s) {
 }
 QString num(double v) { return std::isfinite(v) ? QString::number(v, 'g', 10) : QString(); }
 const char *kMagic = "# LibreCycler record";
+// the first twelve columns, always in this order; temperature and humidity may follow
+const QStringList kColumns{QStringLiteral("Cycle"), QStringLiteral("Step"), QStringLiteral("Step count"), QStringLiteral("Step type"),
+                           QStringLiteral("Time (s)"), QStringLiteral("Step time (s)"), QStringLiteral("Voltage (V)"), QStringLiteral("Current (A)"),
+                           QStringLiteral("Charge capacity (Ah)"), QStringLiteral("Discharge capacity (Ah)"), QStringLiteral("Charge energy (Wh)"),
+                           QStringLiteral("Discharge energy (Wh)")};
 }  // namespace
 
 bool writeCyclerCsv(const QString &path, const CyclerData &d, QString *error) {
@@ -61,8 +66,7 @@ bool writeCyclerCsv(const QString &path, const CyclerData &d, QString *error) {
     const bool temp = d.temp.size() == d.size();
     const bool humidity = d.humidity.size() == d.size();
     if (humidity) meta("humidity measured", d.humidityFrom);
-    o << "Cycle,Step,Step count,Step type,Time (s),Step time (s),Voltage (V),Current (A),Charge capacity (Ah),"
-         "Discharge capacity (Ah),Charge energy (Wh),Discharge energy (Wh)"
+    o << kColumns.join(QLatin1Char(','))
       << (temp ? ",Temperature (°C)" : "") << (humidity ? ",Humidity (%RH)" : "") << "\n";
     for (int k = 0; k < d.size(); ++k) {
         o << d.cycle.value(k) << ',' << d.step.value(k) << ',' << d.stepCount.value(k) << ',' << kindCode(d.kind.value(k)) << ','
@@ -87,6 +91,14 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         if (error) *error = QStringLiteral("Cannot open %1: %2").arg(path, f.errorString());
         return false;
     }
+    // a file that does not end with a line end was cut short (ours always ends with one): its last row is left out
+    // (UTF-16 LE, as an editor may save it: "\n\0")
+    bool cut = false;
+    if (f.size() >= 2 && f.seek(f.size() - 2)) {
+        const QByteArray end = f.read(2);
+        cut = end.size() == 2 && end[1] != '\n' && end[1] != '\r' && !(end[1] == 0 && (end[0] == '\n' || end[0] == '\r'));
+        if (!f.seek(0)) cut = false;
+    }
     QTextStream in(&f);
     in.setEncoding(QStringConverter::Utf8);
     CyclerData d;
@@ -97,7 +109,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         return false;
     }
     QStringList cols;
-    int humidity = -1;
+    int humidity = -1, unreadable = 0;
     while (!in.atEnd()) {
         line = in.readLine();
         if (line.startsWith(QLatin1String("# "))) {
@@ -117,19 +129,37 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         }
         if (cols.isEmpty()) {
             cols = line.split(QLatin1Char(','));
+            // the columns in the places they were written in; another program may have moved, removed or joined them
+            for (int c = 0; c < kColumns.size(); ++c)
+                if (cols.value(c) != kColumns[c]) {
+                    if (error) *error = QStringLiteral("%1: column %2 is \"%3\", not \"%4\" as LibreCycler writes it. Open the file "
+                                                       "LibreCycler saved, not a copy changed by another program.")
+                                            .arg(QFileInfo(path).fileName()).arg(c + 1).arg(cols.value(c).left(40), kColumns[c]);
+                    return false;
+                }
             humidity = int(cols.indexOf(QStringLiteral("Humidity (%RH)")));
             continue;
         }
+        if (line.isEmpty()) continue;
+        if (cut && in.atEnd()) {
+            d.assumptions << QStringLiteral("The file is cut short: its last row is left out.");
+            break;
+        }
         const QStringList p = line.split(QLatin1Char(','));
-        if (p.size() < 12) continue;
+        bool whole[3] = {};
+        const int cycle = p.value(0).toInt(&whole[0]), step = p.value(1).toInt(&whole[1]), count = p.value(2).toInt(&whole[2]);
+        if (p.size() < 12 || !whole[0] || !whole[1] || !whole[2] || p[3] != kindCode(kindFrom(p[3]))) {
+            ++unreadable;
+            continue;
+        }
         auto dbl = [&](int c) {
             bool ok = false;
             const double x = p[c].toDouble(&ok);
             return ok ? x : kNaN;
         };
-        d.cycle << p[0].toInt();
-        d.step << p[1].toInt();
-        d.stepCount << p[2].toInt();
+        d.cycle << cycle;
+        d.step << step;
+        d.stepCount << count;
         d.kind << kindFrom(p[3]);
         d.t << dbl(4);
         d.stepT << dbl(5);
@@ -142,6 +172,7 @@ bool readCyclerCsv(const QString &path, CyclerData *out, QString *error) {
         if (cols.size() > 12 && p.size() > 12 && humidity != 12) d.temp << dbl(12);
         if (humidity >= 12 && p.size() > humidity) d.humidity << dbl(humidity);
     }
+    if (unreadable) d.assumptions << QStringLiteral("%1 rows could not be read: left out.").arg(unreadable);
     if (d.temp.size() != d.size()) d.temp.clear();
     if (d.humidity.size() != d.size()) d.humidity.clear();
     d.checkTemperatures();

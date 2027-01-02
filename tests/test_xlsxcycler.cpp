@@ -315,6 +315,61 @@ private slots:
         QCOMPARE(d.size(), 365);
         QVERIFY(d.assumptions.join(' ').contains("1 incomplete rows"));
     }
+    // cycles counted from 0: cycle 0 is not joined to cycle 1
+    void cyclesFromZero() {
+        Rows r = records(3);
+        for (int k = 1; k < r.size(); ++k) r[k][1] = QString::number(r[k][1].toInt() - 1);
+        CyclerData d;
+        QString e;
+        QVERIFY2(readCyclerXlsx(book("zero.xlsx", {{"record", r}}), &d, &e), qPrintable(e));
+        QCOMPARE(d.cycle.first(), 1);
+        QCOMPARE(d.cycle.last(), 3);
+        QVERIFY2(d.assumptions.join(' ').contains("from 0"), qPrintable(d.assumptions.join('\n')));
+        check(d, 3);
+    }
+    // times of more than a day as "d-hh:mm:ss" (and "d hh:mm:ss", read before)
+    void daysBeforeTheClock() {
+        for (const char sep : {'-', ' '}) {
+            Rows r = records(2);
+            for (int k = 1; k < r.size(); ++k) {
+                const QString t = r[k][5];
+                const int h = t.section(':', 0, 0).toInt();
+                r[k][5] = QStringLiteral("%1%2%3:%4").arg(h / 24 + 3).arg(QChar(sep)).arg(h % 24, 2, 10, QChar('0')).arg(t.section(':', 1));
+            }
+            CyclerData d;
+            QString e;
+            QVERIFY2(readCyclerXlsx(book("days.xlsx", {{"record", r}}), &d, &e), qPrintable(e));
+            QVERIFY2(std::abs(d.t.last() - (3 * 86400 + 14040)) < 0.1, qPrintable(QString::number(d.t.last())));
+            check(d, 2);
+        }
+    }
+    // the active mass with a decimal comma; one that cannot be read is named
+    void massWithDecimalComma() {
+        CyclerData d;
+        QString e;
+        QVERIFY2(readCyclerXlsx(book("comma.xlsx", {{"unit", unit("10,5mg")}, {"record", records(2)}}), &d, &e), qPrintable(e));
+        QVERIFY(std::abs(d.activeMassG - 0.0105) < 1e-12);
+        QVERIFY2(readCyclerXlsx(book("micro.xlsx", {{"unit", unit("10500 \u00b5g")}, {"record", records(2)}}), &d, &e), qPrintable(e));
+        QVERIFY(std::abs(d.activeMassG - 0.0105) < 1e-12);
+        QVERIFY2(readCyclerXlsx(book("unclear.xlsx", {{"unit", unit("10,500mg")}, {"record", records(2)}}), &d, &e), qPrintable(e));
+        QCOMPARE(d.activeMassG, 0.0);
+        QVERIFY2(d.assumptions.join(' ').contains("10,500mg"), qPrintable(d.assumptions.join('\n')));
+        QVERIFY2(readCyclerXlsx(book("dash.xlsx", {{"unit", unit("-")}, {"record", records(2)}}), &d, &e), qPrintable(e));
+        QVERIFY2(!d.assumptions.join(' ').contains("mass"), qPrintable(d.assumptions.join('\n')));
+    }
+    // without a record-number column the records are not all number 0
+    void noRecordNumbers() {
+        Rows r = records(2);
+        for (QStringList &x : r) x.removeFirst();
+        CyclerData d;
+        QString e;
+        QVERIFY2(readCyclerXlsx(book("nopoint.xlsx", {{"record", r}}), &d, &e), qPrintable(e));
+        QVERIFY(d.seq.isEmpty());
+        QVERIFY2(readCyclerXlsx(book("point.xlsx", {{"record", records(2)}}), &d, &e), qPrintable(e));
+        QCOMPARE(d.seq.size(), d.size());
+        QCOMPARE(d.seq.last(), qint64(d.size()));
+        check(d, 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestXlsxCycler)
