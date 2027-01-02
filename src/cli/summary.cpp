@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QTextStream>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -24,9 +25,11 @@ const char *kHelp =
     "  librecycler-cli --summary FILE...     capacities, first cycle and findings of each file, without a window\n"
     "      --compare              also compares the cells: twins in groups, difference against their scatter\n"
     "      --group \"NAME=TEXT\"    cells with TEXT in their name belong to group NAME (repeat; the first one is the reference)\n"
-    "      --cell cathode|anode|full   what the cells are (cathode or anode: against lithium); else from the voltages\n"
+    "      --cell cathode|anode|full   what the cells are (cathode or anode: against lithium); else the file's, or from the voltages\n"
     "      --mass MG              active mass, mg (one file); else the file's\n"
-    "      --mass-error MG        error of the weighing, mg (0.1 assumed)\n"
+    "      --mass-error MG        error of the weighing, mg; else the file's (0.1 assumed)\n"
+    "      --reference formation|first|N   retention against this cycle; else the file's (after formation)\n"
+    "      (a LibreCycler record keeps the weighing error, the kind of cell and the reference cycle set when it was saved)\n"
     "      --json | --csv         the answer as JSON; the comparison as a table\n"
     "  librecycler-cli COMMAND               drives the open window (help lists the commands)\n"
     "Numbers: a point or one comma as the decimal sign (0.5 or 0,5).\n"
@@ -61,6 +64,7 @@ int summaryCommand(QStringList args) {
     if (args.contains(QStringLiteral("--help")) || args.contains(QStringLiteral("-h"))) { out << kHelp; return 0; }
     if (args.contains(QStringLiteral("--version"))) { out << "LibreCycler " LIBRECYCLER_VERSION "\n"; return 0; }
     CyclingInput common;
+    int reference = 0;   // as the window's choice: 0 after formation, -1 the first cycle, > 0 this cycle
     bool compare = false, json = false, csv = false;
     QVector<QPair<QString, QString>> groups;
     QStringList files, once;
@@ -71,7 +75,8 @@ int summaryCommand(QStringList args) {
         if (a == QLatin1String("--compare")) compare = true;
         else if (a == QLatin1String("--json")) json = true;
         else if (a == QLatin1String("--csv")) csv = true;
-        else if (a == QLatin1String("--group") || a == QLatin1String("--cell") || a == QLatin1String("--mass") || a == QLatin1String("--mass-error")) {
+        else if (a == QLatin1String("--group") || a == QLatin1String("--cell") || a == QLatin1String("--mass") || a == QLatin1String("--mass-error") ||
+                 a == QLatin1String("--reference")) {
             // a value that is another option is none; --cell, --mass, --mass-error once only (--group: a list)
             if (k + 1 >= args.size() || args[k + 1].startsWith(QLatin1String("--"))) return wrong(a + QStringLiteral(" needs a value."));
             if (a != QLatin1String("--group") && !once.contains(a)) once << a;
@@ -79,6 +84,11 @@ int summaryCommand(QStringList args) {
             const QString v = args[++k];
             bool ok = true;
             if (a == QLatin1String("--cell")) ok = (common.kind = cellKindFrom(v)) != CellKind::Auto;
+            else if (a == QLatin1String("--reference")) {   // formation: 0, first: -1, else a cycle from 1
+                const int c = v.toInt(&ok);
+                reference = v == QLatin1String("formation") ? 0 : v == QLatin1String("first") ? -1 : c;
+                ok = v == QLatin1String("formation") || v == QLatin1String("first") || (ok && c > 0);
+            }
             else if (a == QLatin1String("--mass") || a == QLatin1String("--mass-error")) {   // mg; 0.5 or 0,5
                 double mg = 0;
                 QString why;
@@ -110,8 +120,19 @@ int summaryCommand(QStringList args) {
             status = 1;
             continue;
         }
+        // what was not given here comes from the record's saved settings
+        const CyclerData::Saved &saved = in.data.saved;
+        if (!once.contains(QStringLiteral("--mass-error")) && saved.massErrorG > 0) in.massErrorG = saved.massErrorG;
+        if (!once.contains(QStringLiteral("--cell")) && !saved.cell.isEmpty()) in.kind = cellKindFrom(saved.cell);
+        const int ref = once.contains(QStringLiteral("--reference")) ? reference : saved.reference;
         CompareCell cell;
-        const Result r = cycling(in, &cell.det);
+        in.referenceCycle = std::max(ref, 0);
+        Result r = cycling(in, &cell.det);
+        if (ref < 0) {   // the first complete cycle, as in the window
+            for (const CycleRow &row : cell.det.rows)
+                if (row.complete) { in.referenceCycle = row.cycle; break; }
+            if (in.referenceCycle > 0) cell.det = {}, r = cycling(in, &cell.det);
+        }
         cell.name = name, cell.massG = cell.det.massG, cell.nominalAh = in.data.nominalAh;
         if (cell.det.first.cycle) cells << cell, names << name;
         if (json) {
@@ -121,7 +142,7 @@ int summaryCommand(QStringList args) {
                 cycles << QJsonObject{{"cycle", c.cycle}, {"complete", c.complete}, {"charge_mAh", c.qCharge * 1e3}, {"discharge_mAh", c.qDischarge * 1e3}, {"efficiency", number(c.ce)},
                                       {"charge_mA", number(c.iCharge * 1e3)}, {"discharge_mA", number(c.iDischarge * 1e3)}, {"constant_voltage_share", number(c.cvShare)}};
             all << QJsonObject{{"file", path}, {"mass_mg", cell.massG * 1e3}, {"mass_error_mg", cell.det.massErrorG * 1e3}, {"mass_error_assumed", cell.det.massErrorAssumed},
-                               {"cell", cellKindName(cell.det.first.kind)}, {"usable", r.reportable()}, {"values", values}, {"findings", findingsJson(r.findings)}, {"cycles", cycles}};
+                               {"cell", cellKindName(cell.det.first.kind)}, {"reference_cycle", cell.det.referenceCycle}, {"usable", r.reportable()}, {"values", values}, {"findings", findingsJson(r.findings)}, {"cycles", cycles}};
         } else if (!csv) {
             out << name << "\n";
             if (r.reportable()) for (const Quantity &q : r.values) out << "  " << q.name << ": " << amount(q) << "\n";

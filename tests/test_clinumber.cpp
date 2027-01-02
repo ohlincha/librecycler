@@ -3,7 +3,11 @@
 #include "core/clinumber.h"
 #include "core/cycfile.h"
 #include "core/cyclesim.h"
+#include "core/cycling.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -126,6 +130,28 @@ private slots:
         }
         const Run groups = run(CYCLER_CLI, {"--summary", "--group", "A=sim", "--group", "B=x", f});   // --group is a list
         QCOMPARE(groups.code, 0);
+    }
+    // the settings saved with a record are used unless given; --reference like "set reference" in the window
+    void summarySavedSettings() {
+        QTemporaryDir dir;
+        const QString f = simulated(dir);
+        CyclerData d;
+        QString err;
+        QVERIFY(readCyclerCsv(f, &d, &err));
+        d.saved.massErrorG = 0.0004, d.saved.cell = QStringLiteral("anode"), d.saved.reference = 3;
+        const QString g = dir.filePath(QStringLiteral("saved.csv"));
+        QVERIFY(writeCyclerCsv(g, d, &err));
+        const auto json = [](const Run &r) { return QJsonDocument::fromJson(r.out.toUtf8()).object().value("files").toArray().at(0).toObject(); };
+        const QJsonObject saved = json(run(CYCLER_CLI, {"--summary", "--json", "--mass", "5", g}));
+        QCOMPARE(saved.value("mass_error_mg").toDouble(), 0.4);
+        QCOMPARE(saved.value("cell").toString(), cellKindName(CellKind::AnodeLi));
+        QCOMPARE(saved.value("reference_cycle").toInt(), 3);
+        const QJsonObject given = json(run(CYCLER_CLI, {"--summary", "--json", "--mass", "5", "--mass-error", "0.2", "--cell", "full", "--reference", "2", g}));
+        QCOMPARE(given.value("mass_error_mg").toDouble(), 0.2);
+        QCOMPARE(given.value("cell").toString(), cellKindName(CellKind::FullCell));
+        QCOMPARE(given.value("reference_cycle").toInt(), 2);
+        QVERIFY(json(run(CYCLER_CLI, {"--summary", "--json", "--reference", "first", g})).value("reference_cycle").toInt() >= 1);
+        for (const QString &v : {"0", "x", "-1"}) QCOMPARE(run(CYCLER_CLI, {"--summary", "--reference", v, g}).code, 2);
     }
 #endif
 };

@@ -501,6 +501,13 @@ void RunView::setData(CyclerData data, const QStringList &files, bool unfinished
         const QSignalBlocker block(mass_);
         mass_->setValue(data_.activeMassG * 1e3);
     }
+    if (!savedShown_ && data_.saved.any()) {   // a record saved with its settings: they come back once, when it is opened
+        savedShown_ = true;
+        const QSignalBlocker a(massError_), b(kind_);
+        if (data_.saved.massErrorG > 0) massError_->setValue(data_.saved.massErrorG * 1e3);
+        if (!data_.saved.cell.isEmpty()) kind_->setCurrentIndex(int(cellKindFrom(data_.saved.cell)));
+        if (data_.saved.reference != 0) refMode_ = data_.saved.reference, refSync_ = true;
+    }
     analyse();
 }
 
@@ -1211,6 +1218,11 @@ CyclerData RunView::exportData() const {
     CyclerData d = data_;
     d.barcode = cell().isEmpty() ? name_ : cell();
     if (massEdited_) d.activeMassG = mass_->value() / 1e3;   // the mass typed, as the analysis uses it (0: not known)
+    // the settings as they stand, kept with the record
+    d.saved.massErrorG = massError_->value() / 1e3;
+    static const QString kinds[] = {QString(), QStringLiteral("cathode"), QStringLiteral("anode"), QStringLiteral("full")};
+    d.saved.cell = kinds[std::clamp(kind_->currentIndex(), 0, 3)];
+    d.saved.reference = refMode_;
     return d;
 }
 

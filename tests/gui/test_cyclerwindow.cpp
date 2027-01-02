@@ -421,6 +421,36 @@ private slots:
         again.show();
         again.openFiles({path});
         QCOMPARE(again.findChild<QTabWidget *>("runTabs")->tabText(1), QStringLiteral("run · A-3"));
+        // the weighing error, the kind of cell and the reference cycle are saved with the record and come back
+        const auto controls = [](RunView *r, QDoubleSpinBox **err, QComboBox **kind, QComboBox **ref) {
+            for (auto *b : r->findChildren<QDoubleSpinBox *>()) if (b->prefix() == QStringLiteral("± ")) *err = b;
+            for (auto *c : r->findChildren<QComboBox *>()) {
+                if (c->findText(QStringLiteral("Anode against Li")) >= 0) *kind = c;
+                if (c->accessibleName() == QStringLiteral("Retention reference cycle")) *ref = c;
+            }
+        };
+        QDoubleSpinBox *err = nullptr;
+        QComboBox *kind = nullptr, *ref = nullptr;
+        controls(run, &err, &kind, &ref);
+        QVERIFY(err && kind && ref);
+        err->setValue(0.3);
+        kind->setCurrentIndex(2);
+        ref->setCurrentIndex(1);
+        emit ref->activated(1);
+        const QString withSettings = home_.filePath("settings.csv");
+        QVERIFY(writeCyclerCsv(withSettings, run->exportData(), &error));
+        CyclerWindow third;
+        third.show();
+        third.openFiles({withSettings});
+        auto *opened = qobject_cast<RunView *>(third.findChild<QTabWidget *>("runTabs")->widget(1));
+        QVERIFY(opened);
+        err = nullptr, kind = ref = nullptr;
+        controls(opened, &err, &kind, &ref);
+        QVERIFY(err && kind && ref);
+        QCOMPARE(err->value(), 0.3);
+        QCOMPARE(kind->currentText(), QStringLiteral("Anode against Li"));
+        QVERIFY2(ref->currentText().startsWith(QStringLiteral("First cycle")), qPrintable(ref->currentText()));
+        QCOMPARE(opened->exportData().saved.reference, -1);
     }
 
     // the cycler's Excel export opens in its own tab; another workbook does not, and nothing is lost

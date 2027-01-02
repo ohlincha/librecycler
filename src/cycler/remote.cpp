@@ -86,7 +86,9 @@ QJsonObject CyclerRemote::state() const {
     }
     if (const RunView *r = run()) o[u("run")] = QJsonObject{{u("name"), r->cell()}, {u("view"), r->views_->tabText(r->views_->currentIndex())}, {u("views"), list(texts(r->views_))},
                                                             {u("summary"), plain(r->summary_)}, {u("findings"), r->findings_->toPlainText()},
-                                                            {u("times"), r->timeLeft_->text()}, {u("mass_mg"), r->mass_->value()}, {u("first"), r->first_->value()}, {u("last"), r->last_->value()}};
+                                                            {u("times"), r->timeLeft_->text()}, {u("mass_mg"), r->mass_->value()},
+                                                            {u("mass_error_mg"), r->massError_->value()}, {u("cell_kind"), r->kind_->currentText()},
+                                                            {u("reference"), r->refCycle_->currentText()}, {u("first"), r->first_->value()}, {u("last"), r->last_->value()}};
     return o;
 }
 

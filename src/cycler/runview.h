@@ -78,6 +78,7 @@ private:
     QString summary_;
     class QStackedWidget *tabSettings_ = nullptr;
     bool unfinished_ = false, massEdited_ = false, initialCycleExpanded_ = false;
+    bool savedShown_ = false;   // the settings saved with the record were put into the controls
     bool manualRange_ = false, dqCycleEdited_ = false;
     int firstCycle_ = 0, lastCycle_ = 0, manualFirst_ = 0, manualLast_ = 0;
     bool hasCycles_ = false;
