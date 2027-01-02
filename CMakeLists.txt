@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreCycler VERSION 0.8.6 LANGUAGES CXX)
+project(LibreCycler VERSION 0.8.7 LANGUAGES CXX)
 
 # LibreCycler: open software for battery cyclers.
 # Layout:  src/core    cycler files, messages and analysis, thermometer (Qt Core)

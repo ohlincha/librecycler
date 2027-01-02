@@ -1,6 +1,6 @@
 # Changes
 
-## Not released
+## 0.8.7 (2 January 2027)
 
 - Command line: `--mass` and `--mass-error` (librecycler-cli, cyclecheck) take a point or one comma as the decimal
   sign (`--mass 0,005`). A value that is not a number (`1,234.5`, `1,2,3`, a word) stops with a message naming the
