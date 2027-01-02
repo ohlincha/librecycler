@@ -2,8 +2,9 @@
 //   cyclecheck [--cycles] [--records] [--mass G] FILE...
 //     per file: points, cycles, start/end, verdict, values, findings; --cycles adds the per-cycle table (TSV,
 //     SI units: Ah, Wh, V, A, s; ce and retention as fractions); --records adds every record (TSV, lines start
-//     with R); --mass sets the active mass in g (else the file's)
+//     with R); --mass sets the active mass in g (else the file's); a point or one comma as the decimal sign
 //   Exit status: 0 done; 1 a file could not be read; 2 usage
+#include "core/clinumber.h"
 #include "core/cycfile.h"
 #include "core/result.h"
 #include "core/cycling.h"
@@ -23,13 +24,17 @@ int main(int argc, char **argv) {
     const bool records = args.removeAll(QStringLiteral("--records")) > 0;
     double mass = 0;
     const int mi = int(args.indexOf(QStringLiteral("--mass")));
-    if (mi >= 0 && mi + 1 < args.size()) {
-        mass = args[mi + 1].toDouble();
+    if (mi >= 0) {   // a value that is not a number stops here (it was read as 0: the file's mass, without a word)
+        QString why = QStringLiteral("--mass: the value is missing");
+        if (mi + 1 >= args.size() || !clinum::positive(QStringLiteral("--mass"), args[mi + 1], &mass, &why)) {
+            QTextStream(stderr) << why << "\n";
+            return 2;
+        }
         args.remove(mi, 2);
     }
     QTextStream out(stdout);
     if (args.isEmpty()) {
-        out << "usage: cyclecheck [--cycles] [--records] [--mass G] FILE...\n";
+        out << "usage: cyclecheck [--cycles] [--records] [--mass G] FILE...   (G: 0.005 or 0,005)\n";
         return 2;
     }
     auto num = [](double x) { return std::isfinite(x) ? QString::number(x, 'g', 10) : QStringLiteral("nan"); };

@@ -1,5 +1,11 @@
 # Changes
 
+## Not released
+
+- Command line: `--mass` and `--mass-error` (librecycler-cli, cyclecheck) take a point or one comma as the decimal
+  sign (`--mass 0,005`). A value that is not a number (`1,234.5`, `1,2,3`, a word) stops with a message naming the
+  option (exit 2); cyclecheck read it as 0 and used the file's mass without a word.
+
 ## 0.8.6
 
 - LibreCycler's own Excel export opens again, with the cell, start, active mass, temperatures and every record; it was refused

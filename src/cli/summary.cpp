@@ -1,5 +1,6 @@
 #include "cli/summary.h"
 
+#include "core/clinumber.h"
 #include "core/comparison.h"
 #include "core/cycfile.h"
 #include "core/neware.h"
@@ -27,6 +28,7 @@ const char *kHelp =
     "      --mass-error MG        error of the weighing, mg (0.1 assumed)\n"
     "      --json | --csv         the answer as JSON; the comparison as a table\n"
     "  librecycler-cli COMMAND               drives the open window (help lists the commands)\n"
+    "Numbers: a point or one comma as the decimal sign (0.5 or 0,5).\n"
     "Exit status: 0 done, 1 a file could not be read, 2 wrong use\n";
 
 QString amount(const Quantity &q) {
@@ -73,8 +75,12 @@ int summaryCommand(QStringList args) {
             const QString v = args[++k];
             bool ok = true;
             if (a == QLatin1String("--cell")) ok = (common.kind = cellKindFrom(v)) != CellKind::Auto;
-            else if (a == QLatin1String("--mass")) common.massG = v.toDouble(&ok) / 1e3, ok = ok && common.massG > 0;
-            else if (a == QLatin1String("--mass-error")) common.massErrorG = v.toDouble(&ok) / 1e3, ok = ok && common.massErrorG > 0;
+            else if (a == QLatin1String("--mass") || a == QLatin1String("--mass-error")) {   // mg; 0.5 or 0,5
+                double mg = 0;
+                QString why;
+                if (!clinum::positive(a, v, &mg, &why)) return wrong(why);
+                (a == QLatin1String("--mass") ? common.massG : common.massErrorG) = mg / 1e3;
+            }
             else if ((ok = v.contains(QLatin1Char('=')))) groups << qMakePair(v.section(QLatin1Char('='), 0, 0), v.section(QLatin1Char('='), 1));
             if (!ok) return wrong(QStringLiteral("%1 does not take \"%2\".").arg(a, v));
         } else if (a.startsWith(QLatin1String("--"))) return wrong(QStringLiteral("Unknown option %1.").arg(a));
