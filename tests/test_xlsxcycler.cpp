@@ -143,6 +143,40 @@ private slots:
         QVERIFY(!readCyclerFile(csvFile("other.csv", {{"a", "b"}, {"1", "2"}}), &d, &e));
         QVERIFY2(e.contains("LibreCycler") && e.contains("Neware"), qPrintable(e));
     }
+    // quotes kept across separators and line ends: a heading with commas in a semicolon file (after a blank line), and
+    // a cell holding a line end in the middle of a comma file; both read as the plain file
+    void newareCsvQuotes() {
+        const Rows r = records(3, true);
+        CyclerData x;
+        QString e;
+        QVERIFY2(readNewareCsv(csvFile("plain.csv", r), &x, &e), qPrintable(e));
+        auto write = [&](const QString &name, char sep, int at, const QByteArray &head, const QByteArray &cell, bool blank) {
+            const QString path = dir_.filePath(name);
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly)) return QString();
+            if (blank) f.write("\r\n");
+            for (int k = 0; k < r.size(); ++k) {
+                QList<QByteArray> cells;
+                for (const QString &c : r[k]) cells << c.toUtf8();
+                cells.insert(std::min<qsizetype>(at, cells.size()), k == 0 ? head : cell);
+                f.write(cells.join(sep) + "\r\n");
+            }
+            return path;
+        };
+        CyclerData d;
+        QVERIFY2(readNewareCsv(write("semicolon-quoted.csv", ';', 99, "\"Notes" + QByteArray(", x").repeated(40) + "\"", "\"example\"", true), &d, &e),
+                 qPrintable(e));
+        QCOMPARE(d.size(), x.size());
+        QCOMPARE(d.qCharge, x.qCharge);
+        QCOMPARE(d.seq, x.seq);
+        d = {};
+        QVERIFY2(readNewareCsv(write("multiline.csv", ',', 2, "Notes", "\"first line\r\nsecond, \"\"line\"\"\"", false), &d, &e), qPrintable(e));
+        QCOMPARE(d.size(), x.size());
+        QCOMPARE(d.t, x.t);
+        QCOMPARE(d.qDischarge, x.qDischarge);
+        QCOMPARE(d.seq, x.seq);
+        QVERIFY2(d.assumptions.join(' ').isEmpty() || d.assumptions == x.assumptions, qPrintable(d.assumptions.join('\n')));
+    }
     void whole() {
         CyclerData d;
         QString e;

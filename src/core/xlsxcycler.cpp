@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <functional>
 
 namespace echem {
@@ -310,34 +311,54 @@ double withUnit(const QByteArray &s, const QHash<QString, double> &units) {
 }
 }  // namespace
 
-// Every row of a CSV export (UTF-8, also with a BOM): comma, semicolon or tab, whichever the heading has most of;
-// double quotes around a cell are taken off. A row that is cut short is passed as it is.
+// Every row of a CSV export (UTF-8, also with a BOM): comma, semicolon or tab, whichever the first line that is not blank
+// has most of outside quotes; double quotes around a cell are taken off, and a quoted cell may hold line ends (the row goes
+// on on the next line). A row that is cut short is passed as it is.
 static bool csvRows(const QString &path, const std::function<bool(const Cells &)> &row, QString *error, bool *stopped) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, f.errorString());
-    char sep = ',';
+    char sep = 0;   // not known before the first line that is not blank
     Cells cells;
-    bool stop = false;
+    QByteArray cell;
+    bool stop = false, quoted = false, first = true;
+    int line = 0;
     while (!f.atEnd() && !stop) {
-        QByteArray line = f.readLine(64 * 1024 * 1024);
-        while (line.endsWith('\n') || line.endsWith('\r')) line.chop(1);
-        if (cells.row == 0) {
-            if (line.startsWith("\xef\xbb\xbf")) line = line.mid(3);
-            const qsizetype c = line.count(','), sc = line.count(';'), t = line.count('\t');
-            sep = t > c && t > sc ? '\t' : sc > c ? ';' : ',';
+        QByteArray text = f.readLine(64 * 1024 * 1024);
+        ++line;
+        if (first && text.startsWith("\xef\xbb\xbf")) text = text.mid(3);
+        first = false;
+        while (text.endsWith('\n') || text.endsWith('\r')) text.chop(1);
+        if (!quoted) {   // a new row
+            if (text.trimmed().isEmpty()) continue;
+            if (!sep) {
+                qsizetype n[3] = {};   // , ; tab
+                bool q = false;
+                for (const char ch : std::as_const(text)) {
+                    if (ch == '"') q = !q;
+                    else if (!q) n[0] += ch == ',', n[1] += ch == ';', n[2] += ch == '\t';
+                }
+                sep = n[2] > n[0] && n[2] > n[1] ? '\t' : n[1] > n[0] ? ';' : ',';
+            }
+            cells.resize(0);
+            cell.clear();
+            cells.row = line;
+        } else {
+            cell += '\n';   // the line end inside a quoted cell
         }
-        ++cells.row;
-        if (line.trimmed().isEmpty()) continue;
-        cells.resize(0);
-        QByteArray cell;
-        bool quoted = false;
-        for (qsizetype k = 0; k < line.size(); ++k) {
-            const char ch = line[k];
-            if (ch == '"' && quoted && k + 1 < line.size() && line[k + 1] == '"') cell += '"', ++k;
+        for (qsizetype k = 0; k < text.size(); ++k) {
+            const char ch = text[k];
+            if (ch == '"' && quoted && k + 1 < text.size() && text[k + 1] == '"') cell += '"', ++k;
             else if (ch == '"') quoted = !quoted;
             else if (ch == sep && !quoted) cells << cell, cell.clear();
             else cell += ch;
         }
+        if (quoted && cell.size() > (1 << 20)) quoted = false;   // no cell is that long: a stray quote, the row ends here
+        if (quoted) continue;   // the row goes on
+        cells << cell;
+        if (cells.size() > kUsedColumns) cells.resize(kUsedColumns);
+        stop = !row(cells);
+    }
+    if (quoted && !stop) {   // the file ends inside a quoted cell: the row as it is
         cells << cell;
         if (cells.size() > kUsedColumns) cells.resize(kUsedColumns);
         stop = !row(cells);
